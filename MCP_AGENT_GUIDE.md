@@ -1,30 +1,30 @@
 # AI Agent Guide
 
-This document explains how any AI agent or automation client can control one or more Unity Editors through Unity MCP Hub.
+This document explains how any AI agent or automation client can control one or more Unity Editors through UnityRelay.
 
 ## Connect from a local terminal
 
-From the extracted Windows folder, run the following commands in PowerShell. The first request starts the Hub in the system tray. Later commands reuse the same Hub and editor sessions.
+From the extracted Windows folder, run the following commands in PowerShell. The first request starts UnityRelay in the system tray. Later commands reuse the same UnityRelay and editor sessions.
 
 ```powershell
-.\unity-hub.cmd list
-.\unity-hub.cmd connect "MyProject"
-.\unity-hub.cmd status "MyProject"
-.\unity-hub.cmd disconnect "MyProject"
+.\unity-relay.cmd list
+.\unity-relay.cmd connect "MyProject"
+.\unity-relay.cmd status "MyProject"
+.\unity-relay.cmd disconnect "MyProject"
 ```
 
 Use the exact project name, absolute project directory, or Unity process ID from `list`. If names repeat, use a path or PID. Use `connect --all` or `disconnect --all` only when the user intends to target every open editor. Connecting temporarily adds the Coplay package. Disconnecting restores the package state.
 
-Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Hub** or **Exit** from the tray menu.
+Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Relay** or **Exit** from the tray menu.
 
 ## Endpoint and lifecycle
 
 - Public MCP endpoint: `http://127.0.0.1:9000/mcp`
 - Transport: MCP Streamable HTTP using JSON-RPC 2.0
 - Authentication: none; the endpoint is intentionally bound to the local machine
-- Requirement: use the CLI or desktop Hub to connect each target Unity Editor before invoking Unity tools
+- Requirement: use the CLI or desktop UnityRelay to connect each target Unity Editor before invoking Unity tools
 
-Do not configure the upstream Coplay endpoint at `127.0.0.1:8080`. Clients should use the stable Hub endpoint at port `9000`.
+Do not configure the upstream Coplay endpoint at `127.0.0.1:8080`. Clients should use the stable UnityRelay endpoint at port `9000`.
 
 ## Preferred: configure an MCP client
 
@@ -33,7 +33,7 @@ Clients that use JSON MCP configuration can add:
 ```json
 {
   "mcpServers": {
-    "unity_hub": {
+    "unity_relay": {
       "url": "http://127.0.0.1:9000/mcp"
     }
   }
@@ -43,7 +43,7 @@ Clients that use JSON MCP configuration can add:
 Codex clients can add this to `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.unity_hub]
+[mcp_servers.unity_relay]
 url = "http://127.0.0.1:9000/mcp"
 enabled = true
 required = false
@@ -55,7 +55,7 @@ Restart the MCP client after changing persistent configuration. It should discov
 
 ## Multi-Unity routing
 
-Coplay owns instance discovery and routing. The Hub transparently forwards the MCP session and does not duplicate Unity tools.
+Coplay owns instance discovery and routing. UnityRelay transparently forwards the MCP session and does not duplicate Unity tools.
 
 1. Read the MCP resource `mcpforunity://instances` to discover connected Unity Editors.
 2. If more than one instance is connected, call `set_active_instance` with the exact `Name@hash` value.
@@ -198,7 +198,7 @@ If the response content type is `text/event-stream`, parse the JSON value from t
 - Use exact asset paths beginning with `Assets/`.
 - Check tool errors and the Unity Console after mutations.
 - Avoid concurrent writes to the same Unity instance unless the workflow explicitly coordinates them.
-- Reinitialize if the Hub restarts or returns an invalid/expired session error.
+- Reinitialize if UnityRelay restarts or returns an invalid/expired session error.
 - Never expose port `9000` to a network without adding authentication, authorization, and transport security.
 
 ## Architecture
@@ -211,7 +211,7 @@ AI agent or MCP client
 http://127.0.0.1:9000/mcp
         |
         v
-Unity MCP Hub transparent proxy
+UnityRelay transparent proxy
         |
         v
 Coplay MCP Server

@@ -1,12 +1,12 @@
 # Project Context
 
 - Last analyzed: 2026-08-14 at commit `b083587`.
-- This repository is not a Unity project root. It is a .NET 8 Avalonia Hub that integrates a cached Coplay UPM package.
-- `Tristin.MCPManager.Core` owns Coplay server lifecycle, upstream status reads, and transparent HTTP proxying.
-- `Tristin.MCPManager.Unity` owns Unity process discovery, the shared Coplay package cache, reversible package-state injection, and crash recovery.
-- `Tristin.MCPManager.UI` coordinates connection state and user actions.
+- This repository is not a Unity project root. It is a .NET 8 Avalonia UnityRelay that integrates a cached Coplay UPM package.
+- `UnityRelay.Core` owns Coplay server lifecycle, upstream status reads, and transparent HTTP proxying.
+- `UnityRelay.Unity` owns Unity process discovery, the shared Coplay package cache, reversible package-state injection, and crash recovery.
+- `UnityRelay.UI` coordinates connection state and user actions.
 - The cached Coplay package receives one generated editor-only auto-connect script. No second UPM package or duplicate Unity tools exist.
-- Coplay package and Python server versions are pinned together at 10.1.0.
+- Coplay package and Python server versions are pinned together at 10.3.0.
 - Each Unity project receives one local Coplay `file:` reference. Coplay is downloaded once under the user's local application-data cache.
 - Both `manifest.json` and the original presence/content of `packages-lock.json` are restored.
 - Public MCP endpoint: `http://127.0.0.1:9000/mcp`.

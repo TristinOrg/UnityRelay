@@ -8,7 +8,7 @@ $ProgressPreference    = "SilentlyContinue"
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $artifactsRoot  = Join-Path $repositoryRoot "artifacts"
-$packageName    = "UnityMCPHub-$Version-$RuntimeIdentifier"
+$packageName    = "UnityRelay-$Version-$RuntimeIdentifier"
 $stagingRoot    = Join-Path $artifactsRoot ".offline-staging"
 $publishRoot    = Join-Path $stagingRoot $packageName
 $archivePath    = Join-Path $artifactsRoot "$packageName.zip"
@@ -38,7 +38,7 @@ foreach ($path in @($publishRoot, $archivePath, $checksumPath))
 
 New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 
-dotnet publish (Join-Path $repositoryRoot "src\Tristin.MCPManager.UI\Tristin.MCPManager.UI.csproj") `
+dotnet publish (Join-Path $repositoryRoot "src\UnityRelay.UI\UnityRelay.UI.csproj") `
     --configuration Release `
     --runtime $RuntimeIdentifier `
     --self-contained true `
@@ -108,7 +108,7 @@ Copy-Item -LiteralPath (Join-Path $repositoryRoot "README.zh-CN.md") -Destinatio
 Copy-Item -LiteralPath (Join-Path $repositoryRoot "README.ja.md") -Destination (Join-Path $publishRoot "README.ja.md")
 Copy-Item -LiteralPath (Join-Path $repositoryRoot "MCP_AGENT_GUIDE.md") -Destination (Join-Path $publishRoot "MCP_AGENT_GUIDE.md")
 New-Item -ItemType Directory -Path (Join-Path $publishRoot "Docs\images") -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $repositoryRoot "Docs\images\unity-mcp-hub-hero.png") -Destination (Join-Path $publishRoot "Docs\images\unity-mcp-hub-hero.png")
+Copy-Item -LiteralPath (Join-Path $repositoryRoot "Docs\images\unity-relay-hero.png") -Destination (Join-Path $publishRoot "Docs\images\unity-relay-hero.png")
 
 Compress-Archive -LiteralPath $publishRoot -DestinationPath $archivePath -CompressionLevel Optimal
 $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
