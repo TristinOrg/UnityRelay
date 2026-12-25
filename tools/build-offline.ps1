@@ -75,32 +75,21 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $pythonHome "pyt
 
 $bundledPython = Join-Path $publishRoot "runtime\coplay\python"
 New-Item -ItemType Directory -Path $bundledPython -Force | Out-Null
-Copy-Item -Path (Join-Path $pythonHome "*") -Destination $bundledPython -Recurse -Force
-
-# Development-only CPython content is not required to run the bundled server.
-foreach ($directory in @("Doc", "include", "libs", "Scripts", "share"))
+# Copy only runtime files and the standard library. Never stage the host's site-packages.
+Get-ChildItem -LiteralPath $pythonHome -File |
+    Where-Object { $_.Name -in @("python.exe", "LICENSE.txt") -or $_.Extension -eq ".dll" } |
+    Copy-Item -Destination $bundledPython
+function Copy-RuntimeTree([string] $Source, [string] $Destination, [string[]] $Excluded)
 {
-    $developmentPath = Join-Path $bundledPython $directory
-    if (Test-Path -LiteralPath $developmentPath)
+    & robocopy.exe $Source $Destination /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD $Excluded
+    if ($LASTEXITCODE -ge 8)
     {
-        Remove-Item -LiteralPath $developmentPath -Recurse -Force
+        throw "Runtime copy failed for $Source (robocopy exit $LASTEXITCODE)."
     }
 }
-
-$bundledSitePackages = Join-Path $bundledPython "Lib\site-packages"
-if (Test-Path -LiteralPath $bundledSitePackages)
-{
-    Remove-Item -LiteralPath $bundledSitePackages -Recurse -Force
-}
-New-Item -ItemType Directory -Path $bundledSitePackages -Force | Out-Null
-Copy-Item -Path (Join-Path $serverSitePackages "*") -Destination $bundledSitePackages -Recurse -Force
-
-
-# Package tests and bytecode caches add substantial size but are never imported at runtime.
-Get-ChildItem -LiteralPath $bundledSitePackages -Recurse -Directory -Force |
-    Where-Object { $_.Name -in @("__pycache__", "tests") } |
-    Sort-Object { $_.FullName.Length } -Descending |
-    Remove-Item -Recurse -Force
+Copy-RuntimeTree (Join-Path $pythonHome "DLLs") (Join-Path $bundledPython "DLLs") @("__pycache__")
+Copy-RuntimeTree (Join-Path $pythonHome "Lib") (Join-Path $bundledPython "Lib") @("__pycache__", "site-packages")
+Copy-RuntimeTree $serverSitePackages (Join-Path $bundledPython "Lib\site-packages") @("__pycache__", "tests")
 
 Copy-Item -LiteralPath (Join-Path $repositoryRoot "LICENSE") -Destination (Join-Path $publishRoot "LICENSE.txt")
 Copy-Item -LiteralPath (Join-Path $repositoryRoot "README.md") -Destination (Join-Path $publishRoot "README.md")
