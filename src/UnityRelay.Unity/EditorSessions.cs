@@ -47,8 +47,6 @@ public sealed class EditorSessions(UnityPackageConnector connector)
             }
             _conflicts.Remove(target.ProjectPath);
             target.State = connect ? EditorState.WaitingForCoplay : EditorState.Available;
-            if (!connect)
-                UnityWindowActivator.RequestActivation(target.ProcessId);
         }
         finally
         {

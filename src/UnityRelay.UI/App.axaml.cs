@@ -25,12 +25,13 @@ public partial class App : Application
         {
             var vm = new MainViewModel();
             var control = new CancellationTokenSource();
-            desktop.MainWindow = new MainWindow
+            var background = desktop.Args is ["--background"];
+            var window = new MainWindow
             {
                 DataContext = vm,
             };
-            var window = desktop.MainWindow;
-            window.Opened += OnWindowOpened;
+            if (!background)
+                desktop.MainWindow = window;
             var show = new NativeMenuItem("Show Relay");
             var exit = new NativeMenuItem("Exit");
             var tray = new TrayIcon
@@ -42,6 +43,7 @@ public partial class App : Application
             };
             void ShowHub(object? sender, EventArgs args)
             {
+                desktop.MainWindow ??= window;
                 window.WindowState = WindowState.Normal;
                 window.Show();
                 window.Activate();
@@ -91,15 +93,11 @@ public partial class App : Application
                 }
             }
 
-            async void OnWindowOpened(object? sender, EventArgs args)
+            vm.CloseToTray = background;
+            Avalonia.Threading.Dispatcher.UIThread.Post(StartRelay);
+
+            async void StartRelay()
             {
-                if (desktop.MainWindow is Window w)
-                    w.Opened -= OnWindowOpened;
-                if (desktop.Args is ["--background"])
-                {
-                    vm.CloseToTray = true;
-                    window.Hide();
-                }
                 try
                 {
                     var startup = vm.StartAsync();

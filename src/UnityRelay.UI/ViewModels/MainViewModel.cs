@@ -439,7 +439,6 @@ public partial class MainViewModel : ObservableObject
             try
             {
                 await _sessions.DisconnectAsync(editor);
-                UnityWindowActivator.RequestActivation(editor.ProcessId);
             }
             catch (Exception ex)
             {

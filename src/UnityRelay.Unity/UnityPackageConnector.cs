@@ -41,7 +41,6 @@ public sealed class UnityPackageConnector
                 coplayPackagePath,
                 ct);
 
-            UnityWindowActivator.RequestActivation(instance.ProcessId);
             progress?.Report((100, "Cached Coplay package injected. Waiting for Unity package reload ..."));
             return true;
         }
