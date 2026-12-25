@@ -108,14 +108,17 @@
                             ToolTip.Tip="Copy the MCP endpoint to the clipboard"/>
                 </Grid>
 
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                    <TextBox Text="{Binding SearchText}" PlaceholderText="Search activity" AutomationProperties.Name="Search activity"/>
-                    <ComboBox Grid.Column="1" SelectedIndex="{Binding ActivityFilter}" AutomationProperties.Name="Activity filter">
-                        <ComboBoxItem Content="All"/>
-                        <ComboBoxItem Content="Changes"/>
-                        <ComboBoxItem Content="Errors"/>
-                    </ComboBox>
-                </Grid>
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding ActivityStatus}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBox Text="{Binding SearchText}" PlaceholderText="Search activity" AutomationProperties.Name="Search activity"/>
+                        <ComboBox Grid.Column="1" SelectedIndex="{Binding ActivityFilter}" AutomationProperties.Name="Activity filter">
+                            <ComboBoxItem Content="All"/>
+                            <ComboBoxItem Content="Changes"/>
+                            <ComboBoxItem Content="Errors"/>
+                        </ComboBox>
+                    </Grid>
+                </StackPanel>
                 <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="6">
                         <TextBlock Text="{Binding LogText}" TextWrapping="Wrap" FontSize="12"

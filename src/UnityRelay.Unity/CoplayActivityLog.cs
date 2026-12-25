@@ -21,6 +21,7 @@ public sealed class CoplayActivityLog : IDisposable
         _ = ReceiveAsync(_stop.Token);
     }
 
+    public long TotalReceived { get; private set; }
     public event Action? Changed;
     public IReadOnlyList<ActivityEntry> Entries => _entries;
 
@@ -50,7 +51,8 @@ public sealed class CoplayActivityLog : IDisposable
                     var entry = FormatEntry(Encoding.UTF8.GetString(buffer, 0, count));
                     if (entry == null)
                         continue;
-                    _entries.Insert(0, entry);
+                    TotalReceived++;
+                    _entries.Insert(0, entry with { Summary = $"#{TotalReceived} {entry.Summary}" });
                     if (_entries.Count > 60)
                         _entries.RemoveAt(60);
                     Changed?.Invoke();
@@ -88,7 +90,7 @@ public sealed class CoplayActivityLog : IDisposable
                 return null;
 
             var timestamp = DateTimeOffset.TryParse(GetString(entry, "ts"), out var time)
-                ? $"[{time.ToLocalTime():MM-dd HH:mm:ss}] "
+                ? $"[{time.ToLocalTime():HH:mm:ss.fff}] "
                 : string.Empty;
             var action = GetString(entry, "action");
             var status = GetString(entry, "status") switch
@@ -131,7 +133,7 @@ public sealed class CoplayActivityLog : IDisposable
         }
         catch (JsonException)
         {
-            // The editor can be writing or rotating the file while it is being read.
+            // Ignore malformed messages without interrupting subsequent calls.
             return null;
         }
     }
@@ -153,6 +155,8 @@ public sealed class CoplayActivityLog : IDisposable
             ("manage_components", "add") => "Add component",
             ("manage_components", "remove") => "Remove component",
             ("manage_components", "set_property") => "Set component property",
+            ("manage_scene", "get_active") => "Read active scene",
+            ("manage_scene", "get_hierarchy") => "Read scene hierarchy",
             ("manage_scene", "create") => "Create scene",
             ("manage_scene", "load") => "Load scene",
             ("manage_scene", "save") => "Save scene",

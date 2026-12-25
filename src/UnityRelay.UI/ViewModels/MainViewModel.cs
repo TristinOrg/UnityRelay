@@ -55,7 +55,10 @@ public partial class MainViewModel : ObservableObject
     private readonly Dictionary<EditorInstance, CoplayActivityLog> _activityLogs = [];
 
     [ObservableProperty]
-    private string _searchText = string.Empty;
+    private string? _searchText = string.Empty;
+
+    [ObservableProperty]
+    private string _activityStatus = "Select a Unity Editor";
 
     [ObservableProperty]
     private int _activityFilter;
@@ -63,22 +66,28 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private IReadOnlyList<ActivityEntry> _visibleEntries = [];
 
-    partial void OnSearchTextChanged(string value) => FilterActivity();
+    partial void OnSearchTextChanged(string? value) => FilterActivity();
     partial void OnActivityFilterChanged(int value) => FilterActivity();
 
     private void FilterActivity()
     {
-        if (SelectedEditor == null || !_activityLogs.TryGetValue(SelectedEditor, out var log) || log.Entries.Count == 0)
+        var editor = SelectedEditor;
+        var log = editor == null ? null : _activityLogs.GetValueOrDefault(editor);
+        var title = editor == null ? "Select a Unity Editor" : $"{editor.ProjectName} · {log?.TotalReceived ?? 0} calls";
+        if (log == null || log.Entries.Count == 0)
         {
+            ActivityStatus = title;
             VisibleEntries = [];
             LogText = SelectedEditor == null ? "Select a Unity Editor to see its Coplay activity."
-                : _activityLogs.ContainsKey(SelectedEditor) ? "Waiting for the first tool call…" : "Connect to see live activity.";
+                : SelectedEditor.State == EditorState.Connected ? "Waiting for a Coplay tool call…" : "Connect to see live activity.";
             return;
         }
+        var search = SearchText ?? string.Empty;
         var entries = log.Entries.Where(entry =>
-            (ActivityFilter == 0 || ActivityFilter == 1 && entry.IsChange || ActivityFilter == 2 && entry.Failed)
-            && (entry.Summary.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
-                || entry.Details.Contains(SearchText, StringComparison.OrdinalIgnoreCase))).ToArray();
+            (ActivityFilter <= 0 || ActivityFilter == 1 && entry.IsChange || ActivityFilter == 2 && entry.Failed)
+            && (entry.Summary.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || entry.Details.Contains(search, StringComparison.OrdinalIgnoreCase))).ToArray();
+        ActivityStatus = $"{title} · {entries.Length} shown";
         if (!VisibleEntries.SequenceEqual(entries))
             VisibleEntries = entries;
         LogText = VisibleEntries.Count == 0 ? "No matching activity." : string.Empty;
@@ -204,8 +213,7 @@ public partial class MainViewModel : ObservableObject
     {
         foreach (var editor in _activityLogs.Keys.ToArray())
         {
-            if (_shutdownStarted != 0 || !EditorInstances.Contains(editor) ||
-                editor.State is EditorState.Available or EditorState.Error)
+            if (_shutdownStarted != 0 || !EditorInstances.Contains(editor))
             {
                 _activityLogs[editor].Dispose();
                 _activityLogs.Remove(editor);
@@ -295,6 +303,11 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<object> ControlEditorAsync(string command, EditorInstance editor)
     {
+        if (command == "activity")
+        {
+            var entries = _activityLogs.TryGetValue(editor, out var log) ? log.Entries.ToArray() : [];
+            return new { editor = Describe(editor), listening = log != null, total = log?.TotalReceived ?? 0, entries };
+        }
         if (command == "status")
             return Describe(editor);
         if (command is not ("connect" or "disconnect"))

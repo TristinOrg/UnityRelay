@@ -19,6 +19,10 @@ Use `unity-relay.cmd stop` to request a graceful shutdown of the shared Relay pr
 
 Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Relay** or **Exit** from the tray menu.
 
+## Activity
+
+Run `unity-relay.cmd activity MyProject` or omit the target inside its project directory. The result includes the total received and up to 60 recent entries, newest first, independent of the sidebar filter. Activity records Coplay tool calls completed in that editor. Relay status checks, resource reads, and operations performed outside Coplay do not count. History survives disconnect and reconnect within the same editor process and is cleared when that editor closes or Relay exits.
+
 ## CLI routing and readiness
 
 Use the executable or wrapper on PATH from a project subdirectory. Omit the target for status, connect, disconnect, wait, tools and call to resolve the nearest open project. Use `resolve [directory]` to preview the match. Ambiguous names fail. For example, in PowerShell
