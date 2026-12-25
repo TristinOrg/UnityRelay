@@ -12,7 +12,7 @@ UnityRelay is a lightweight gateway for connecting AI coding assistants to multi
 
 ## CLI automation
 
-Run `unity-relay.cmd auto on` to connect open and newly discovered editors. This opt-in setting persists across restarts. It temporarily adds Coplay to eligible projects. Use `auto off` to stop discovery-driven connections. Manual disconnect pauses that editor until reconnect or restart.
+Run `unity-relay.cmd auto on` to connect open and newly discovered editors. This opt-in setting persists across restarts. It installs Coplay once in each eligible project. Use `auto off` to stop discovery-driven connections. Manual disconnect pauses that editor until reconnect or restart.
 
 ```powershell
 .\unity-relay.cmd doctor
@@ -28,7 +28,7 @@ Run `unity-relay.cmd auto on` to connect open and newly discovered editors. This
 
 - **One address:** point your MCP client to `http://127.0.0.1:9000/mcp`.
 - **Multiple projects:** discover running Unity Editors and connect the projects you need. Coplay selects the active Editor per MCP client session.
-- **Reversible connection:** UnityRelay injects a local UPM package reference and restores the original `manifest.json` and `packages-lock.json` state on disconnect. A recovery journal handles an unclean shutdown.
+- **Persistent installation** — First connection adds a local UPM reference. Subsequent connections, disconnections and Relay shutdown only control communication. Keep the cache available and review machine-specific paths in both package files before sharing your project.
 - **Use Coplay's tools:** Unity commands, tool discovery, and routing are supplied by Coplay; this app manages the local connection lifecycle.
 - **Offline distribution:** a Windows x64 package can include the .NET and Python runtimes, the pinned Coplay server, and its Unity package.
 

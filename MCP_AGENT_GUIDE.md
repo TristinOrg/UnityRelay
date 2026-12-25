@@ -13,7 +13,9 @@ From the extracted Windows folder, run the following commands in PowerShell. The
 .\unity-relay.cmd disconnect "MyProject"
 ```
 
-Use the exact project name, absolute project directory, or Unity process ID from `list`. If names repeat, use a path or PID. Use `connect --all` or `disconnect --all` only when the user intends to target every open editor. Connecting temporarily adds the Coplay package. Disconnecting restores the package state.
+Use the exact project name, absolute project directory, or Unity process ID from `list`. If names repeat, use a path or PID. Use `connect --all` or `disconnect --all` only when the user intends to target every open editor. First connection installs Coplay through a persistent local UPM reference. Unity must resolve and load it once. Reconnect and disconnect toggle the editor transport without rewriting package files. Keep the referenced cache directory available. Review machine-specific paths in `Packages/manifest.json` and `Packages/packages-lock.json` before committing a Unity project.
+
+Use `unity-relay.cmd stop` to request a graceful shutdown of the shared Relay process. All managed editors disconnect and retain the package. The next command starts Relay again. If automatic connection is enabled, it will reconnect eligible editors. To remove the package intentionally, disable automatic connection, disconnect the project and remove the local Coplay dependency in Unity Package Manager.
 
 Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Relay** or **Exit** from the tray menu.
 
@@ -28,7 +30,7 @@ unity-relay.cmd tools
 '{"action":"get_active"}' | unity-relay.cmd call manage_scene --args -
 ```
 
-- `auto on|off|status` controls a per-user preference, initially off. Enabling it can change dependencies in every open or newly detected project. Existing Coplay dependencies are left alone by discovery. Disabling it leaves current connections intact. Manual disconnect pauses that editor for the current run.
+- `auto on|off|status` controls a per-user preference, initially off. Enabling it can change dependencies in every open or newly detected project. Discovery reuses the Relay installation and leaves project-owned Coplay dependencies alone. Disabling it leaves current connections intact. Manual disconnect pauses that editor for the current run.
 - `doctor [target]` reports one editor or all editors. `wait [target] [--timeout seconds]` polls Coplay readiness for a matching open editor (default 30, range 1–360). Both return nonzero when readiness cannot be confirmed. First installation still requires Unity to resolve and load the package. Relay does not bring Unity to the foreground.
 - `tools [target]` and `call [target] <name> [--args JSON|-]` open a fresh MCP session, verify the selected project hash and close the session after use. Pass a JSON object or use a dash for stdin. Use the exact tool schema from Coplay. Routing overrides are rejected. Concurrent writes to the same project still need coordination. Do not blindly retry a timed-out write.
 - Exit any older tray instance before upgrading. The background process is shared by all CLI clients.

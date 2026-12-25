@@ -10,7 +10,7 @@
 
 ## CLI 自动化
 
-运行 `unity-relay.cmd auto on` 可自动连接当前和后续打开的编辑器。该选项默认关闭，开启后跨重启生效，会临时向符合条件的项目添加 Coplay。使用 `auto off` 停止自动接入。手动断开的实例会暂停自动连接，直到手动重连或重启。
+运行 `unity-relay.cmd auto on` 可自动连接当前和后续打开的编辑器。该选项默认关闭，开启后跨重启生效，会为符合条件的项目一次性安装 Coplay。使用 `auto off` 停止自动接入。手动断开的实例会暂停自动连接，直到手动重连或重启。
 
 ```powershell
 .\unity-relay.cmd doctor
@@ -26,7 +26,7 @@
 
 - **统一入口：** MCP 客户端只需配置 `http://127.0.0.1:9000/mcp`。
 - **多项目连接：** 自动发现运行中的 Unity Editor，按需连接项目；Coplay 为每个 MCP 客户端会话分别选择当前 Editor。
-- **可恢复的接入方式：** UnityRelay 临时注入本地 UPM 包引用，断开时恢复原有的 `manifest.json` 和 `packages-lock.json` 状态；异常退出后可通过恢复记录处理未完成的注入。
+- **常驻安装**　首次连接时添加本地 UPM 引用，Unity 需要解析并加载一次。后续连接、断开和退出只控制通信。请保留本机包缓存，提交 Unity 项目前检查 `manifest.json` 和 `packages-lock.json` 中的本机路径。
 - **沿用 Coplay 工具：** Unity 工具、工具发现和实例路由由 Coplay 提供，UnityRelay 负责本地连接生命周期。
 - **离线分发：** Windows x64 离线包可包含 .NET、Python、Coplay 服务端和 Unity 包。
 
