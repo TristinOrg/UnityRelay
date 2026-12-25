@@ -17,6 +17,22 @@ Use the exact project name, absolute project directory, or Unity process ID from
 
 Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Relay** or **Exit** from the tray menu.
 
+## CLI routing and readiness
+
+Use the executable or wrapper on PATH from a project subdirectory. Omit the target for status, connect, disconnect, wait, tools and call to resolve the nearest open project. Use `resolve [directory]` to preview the match. Ambiguous names fail. For example, in PowerShell
+
+```powershell
+unity-relay.cmd resolve .
+unity-relay.cmd wait --timeout 60
+unity-relay.cmd tools
+'{"action":"get_active"}' | unity-relay.cmd call manage_scene --args -
+```
+
+- `auto on|off|status` controls a per-user preference, initially off. Enabling it can change dependencies in every open or newly detected project. Existing Coplay dependencies are left alone by discovery. Disabling it leaves current connections intact. Manual disconnect pauses that editor for the current run.
+- `doctor [target]` reports one editor or all editors. `wait [target] [--timeout seconds]` polls Coplay readiness for a matching open editor (default 30, range 1–360). Both return nonzero when readiness cannot be confirmed. First installation still requires Unity to resolve and load the package. Relay does not bring Unity to the foreground.
+- `tools [target]` and `call [target] <name> [--args JSON|-]` open a fresh MCP session, verify the selected project hash and close the session after use. Pass a JSON object or use a dash for stdin. Use the exact tool schema from Coplay. Routing overrides are rejected. Concurrent writes to the same project still need coordination. Do not blindly retry a timed-out write.
+- Exit any older tray instance before upgrading. The background process is shared by all CLI clients.
+
 ## Endpoint and lifecycle
 
 - Public MCP endpoint: `http://127.0.0.1:9000/mcp`

@@ -10,6 +10,20 @@ UnityRelay is a lightweight gateway for connecting AI coding assistants to multi
 
 > The banner is a conceptual illustration, not a screenshot of the application.
 
+## CLI automation
+
+Run `unity-relay.cmd auto on` to connect open and newly discovered editors. This opt-in setting persists across restarts. It temporarily adds Coplay to eligible projects. Use `auto off` to stop discovery-driven connections. Manual disconnect pauses that editor until reconnect or restart.
+
+```powershell
+.\unity-relay.cmd doctor
+.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
+.\unity-relay.cmd wait MyGame --timeout 60
+.\unity-relay.cmd tools MyGame
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+```
+
+[AI Agent Guide](MCP_AGENT_GUIDE.md)
+
 ## Why use it?
 
 - **One address:** point your MCP client to `http://127.0.0.1:9000/mcp`.

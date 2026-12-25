@@ -8,6 +8,20 @@
 
 > 上图是功能概念图，不是软件界面截图。
 
+## CLI 自动化
+
+运行 `unity-relay.cmd auto on` 可自动连接当前和后续打开的编辑器。该选项默认关闭，开启后跨重启生效，会临时向符合条件的项目添加 Coplay。使用 `auto off` 停止自动接入。手动断开的实例会暂停自动连接，直到手动重连或重启。
+
+```powershell
+.\unity-relay.cmd doctor
+.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
+.\unity-relay.cmd wait MyGame --timeout 60
+.\unity-relay.cmd tools MyGame
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+```
+
+[AI Agent Guide](MCP_AGENT_GUIDE.md)
+
 ## 为什么使用
 
 - **统一入口：** MCP 客户端只需配置 `http://127.0.0.1:9000/mcp`。

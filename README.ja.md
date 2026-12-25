@@ -8,6 +8,20 @@
 
 > この画像は機能を表すイラストであり、アプリのスクリーンショットではありません。
 
+## CLI 自動化
+
+`unity-relay.cmd auto on` で起動中のエディターと新しく検出したエディターに自動接続します。初期設定はオフです。設定は再起動後も保持され、対象プロジェクトに Coplay が一時的に追加されます。`auto off` で自動接続を停止できます。
+
+```powershell
+.\unity-relay.cmd doctor
+.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
+.\unity-relay.cmd wait MyGame --timeout 60
+.\unity-relay.cmd tools MyGame
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+```
+
+[AI Agent Guide](MCP_AGENT_GUIDE.md)
+
 ## 主な特長
 
 - **共通の接続先：** MCP クライアントには `http://127.0.0.1:9000/mcp` を設定するだけです。
