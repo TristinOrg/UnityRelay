@@ -170,6 +170,16 @@ public static class UnityManifestManager
         }
     }
 
+    public static async Task<bool> HasProjectCoplayAsync(string projectPath, CancellationToken token)
+    {
+        if (Directory.Exists(Path.Combine(projectPath, "Packages", CoplayPackageName)))
+            return true;
+        var text = await File.ReadAllTextAsync(GetManifestPath(projectPath), token);
+        var dependencies = JsonNode.Parse(text)?["dependencies"] as JsonObject
+            ?? throw new InvalidDataException("Missing package dependencies.");
+        return dependencies.ContainsKey(CoplayPackageName);
+    }
+
     /// <summary>
     /// Check whether a backup exists (used to determine if restore is needed).
     /// </summary>

@@ -8,6 +8,27 @@ public class EditorTargetTests
         new() { ProcessId = pid, ProjectName = "Game", ProjectPath = path, Version = "test" };
 
     [Fact]
+    public async Task DiscoveryProtectsExistingAndMalformedDependencies()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var packages = root.CreateSubdirectory("Packages");
+            var manifest = UnityManifestManager.GetManifestPath(root.FullName);
+            Task<bool> Check() => UnityManifestManager.HasProjectCoplayAsync(root.FullName, default);
+            await File.WriteAllTextAsync(manifest, "{}");
+            await Assert.ThrowsAsync<InvalidDataException>(Check);
+            await File.WriteAllTextAsync(manifest, """{"dependencies":{"com.coplaydev.unity-mcp":"file:custom"}}""");
+            Assert.True(await Check());
+            await File.WriteAllTextAsync(manifest, """{"dependencies":{}}""");
+            Assert.False(await Check());
+            packages.CreateSubdirectory(UnityManifestManager.CoplayPackageName);
+            Assert.True(await Check());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void ResolvesNearestRootAndRejectsPrefixAndAmbiguousNames()
     {
         var root = Path.GetFullPath("Game");

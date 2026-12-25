@@ -41,7 +41,7 @@ sealed class Program
             catch (Exception ex)
             {
                 Console.WriteLine(JsonSerializer.Serialize(new HubResult(false, Error: ex.Message), HubControl.Json));
-                return ex is ArgumentException ? 2 : 1;
+                return ex is ArgumentException or JsonException ? 2 : 1;
             }
         }
 

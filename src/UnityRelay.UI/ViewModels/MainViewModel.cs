@@ -103,9 +103,19 @@ public partial class MainViewModel : ObservableObject
         return _sessions.ChangeAsync(editor, connect, _cts.Token);
     }
 
-    private async Task ConnectAvailableAsync(EditorInstance editor)
+    private async Task ConnectAvailableAsync(EditorInstance editor, bool registered)
     {
-        try { await ChangeConnectionAsync(editor, true); }
+        try
+        {
+            // Never replace a project-owned Coplay installation during discovery.
+            if (await UnityManifestManager.HasProjectCoplayAsync(editor.ProjectPath, _cts.Token))
+            {
+                if (registered) editor.State = EditorState.Connected;
+                return;
+            }
+            if (_auto && !_paused.Contains(editor) && editor.State == EditorState.Available && CanConnectEditor(editor))
+                await ChangeConnectionAsync(editor, true);
+        }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
         catch (Exception ex)
         {
@@ -380,9 +390,8 @@ public partial class MainViewModel : ObservableObject
         _paused.RemoveWhere(editor => !EditorInstances.Contains(editor));
         if (_auto && _ready)
             foreach (var editor in EditorInstances.ToArray())
-                if (editor.State == EditorState.Available && !_paused.Contains(editor) && CanConnectEditor(editor)
-                    && !connected.Any(instance => instance.Matches(editor, EditorInstances)))
-                    _ = ConnectAvailableAsync(editor);
+                if (editor.State == EditorState.Available && !_paused.Contains(editor) && CanConnectEditor(editor))
+                    await ConnectAvailableAsync(editor, connected.Any(instance => instance.Matches(editor, EditorInstances)));
         RefreshCommands();
     }
 
