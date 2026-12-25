@@ -19,9 +19,20 @@ namespace UnityRelay.Unity;
 /// </summary>
 public static class UnityWindowActivator
 {
+    // A busy editor can block native window messages through an entire domain reload.
+    // Package transactions and the Relay dispatcher must remain responsive.
+    public static void RequestActivation(int pid)
+    {
+        _ = Task.Run(() =>
+        {
+            try { ActivateUnityWindow(pid); }
+            catch (Exception ex) { Trace.WriteLine($"Unity activation failed: {ex.Message}"); }
+        });
+    }
+
     // Win32 APIs
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -142,9 +153,9 @@ public static class UnityWindowActivator
         {
             // Restore if minimized
             if (IsIconic(hWnd))
-                ShowWindow(hWnd, SW_RESTORE);
+                ShowWindowAsync(hWnd, SW_RESTORE);
             else
-                ShowWindow(hWnd, SW_SHOW);
+                ShowWindowAsync(hWnd, SW_SHOW);
 
             // Attach to the current foreground window thread so SetForegroundWindow
             // succeeds even when the user is currently focused on another app.

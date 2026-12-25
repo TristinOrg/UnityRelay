@@ -103,18 +103,23 @@ public partial class MainViewModel : ObservableObject
         return _sessions.ChangeAsync(editor, connect, _cts.Token);
     }
 
+    private readonly HashSet<EditorInstance> _checking = [];
+
     private async Task ConnectAvailableAsync(EditorInstance editor, bool registered)
     {
+        if (!_checking.Add(editor)) return;
         try
         {
             // Never replace a project-owned Coplay installation during discovery.
-            if (await UnityManifestManager.HasProjectCoplayAsync(editor.ProjectPath, _cts.Token))
+            var existing = await UnityManifestManager.HasProjectCoplayAsync(editor.ProjectPath, _cts.Token);
+            if (!_auto || _shutdownStarted != 0 || !EditorInstances.Contains(editor) ||
+                _paused.Contains(editor) || editor.State != EditorState.Available || !CanConnectEditor(editor)) return;
+            if (existing)
             {
                 if (registered) editor.State = EditorState.Connected;
                 return;
             }
-            if (_auto && !_paused.Contains(editor) && editor.State == EditorState.Available && CanConnectEditor(editor))
-                await ChangeConnectionAsync(editor, true);
+            await ChangeConnectionAsync(editor, true);
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -122,7 +127,9 @@ public partial class MainViewModel : ObservableObject
             editor.ErrorMessage = ex.Message;
             editor.State = EditorState.Error;
         }
+        finally { _checking.Remove(editor); }
     }
+
     private Task _startup = Task.CompletedTask;
 
     [ObservableProperty]
@@ -391,7 +398,7 @@ public partial class MainViewModel : ObservableObject
         if (_auto && _ready)
             foreach (var editor in EditorInstances.ToArray())
                 if (editor.State == EditorState.Available && !_paused.Contains(editor) && CanConnectEditor(editor))
-                    await ConnectAvailableAsync(editor, connected.Any(instance => instance.Matches(editor, EditorInstances)));
+                    _ = ConnectAvailableAsync(editor, connected.Any(instance => instance.Matches(editor, EditorInstances)));
         RefreshCommands();
     }
 
@@ -432,7 +439,7 @@ public partial class MainViewModel : ObservableObject
             try
             {
                 await _sessions.DisconnectAsync(editor);
-                UnityWindowActivator.ActivateUnityWindow(editor.ProcessId);
+                UnityWindowActivator.RequestActivation(editor.ProcessId);
             }
             catch (Exception ex)
             {
