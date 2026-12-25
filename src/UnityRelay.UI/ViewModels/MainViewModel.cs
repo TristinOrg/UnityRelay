@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -90,6 +91,28 @@ public partial class MainViewModel : ObservableObject
     private Task _restart = Task.CompletedTask;
     private DateTime _nextRestart;
     private bool _ready;
+    private static readonly string AutoFlag = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UnityRelay", "auto-connect");
+    private bool _auto = File.Exists(AutoFlag);
+    private readonly HashSet<EditorInstance> _paused = [];
+
+    private Task ChangeConnectionAsync(EditorInstance editor, bool connect)
+    {
+        if (connect) _paused.Remove(editor);
+        else _paused.Add(editor);
+        return _sessions.ChangeAsync(editor, connect, _cts.Token);
+    }
+
+    private async Task ConnectAvailableAsync(EditorInstance editor)
+    {
+        try { await ChangeConnectionAsync(editor, true); }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            editor.ErrorMessage = ex.Message;
+            editor.State = EditorState.Error;
+        }
+    }
     private Task _startup = Task.CompletedTask;
 
     [ObservableProperty]
@@ -113,9 +136,9 @@ public partial class MainViewModel : ObservableObject
         _mcpProxy     = new HttpMcpReverseProxy();
 
         ScanEditorsCommand = new AsyncRelayCommand(ScanEditorsAsync, () => !IsScanning && _shutdownStarted == 0);
-        ConnectCommand = new AsyncRelayCommand(() => _sessions.ChangeAsync(SelectedEditor!, true, _cts.Token), CanConnect,
+        ConnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(SelectedEditor!, true), CanConnect,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
-        DisconnectCommand = new AsyncRelayCommand(() => _sessions.ChangeAsync(SelectedEditor!, false, _cts.Token), CanDisconnect,
+        DisconnectCommand = new AsyncRelayCommand(() => ChangeConnectionAsync(SelectedEditor!, false), CanDisconnect,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
@@ -221,6 +244,21 @@ public partial class MainViewModel : ObservableObject
     {
         if (_shutdownStarted != 0)
             throw new InvalidOperationException("Hub is shutting down.");
+        if (command == "auto")
+        {
+            if (target == "on")
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(AutoFlag)!);
+                File.WriteAllText(AutoFlag, "");
+                _auto = true;
+            }
+            else if (target == "off")
+            {
+                File.Delete(AutoFlag);
+                _auto = false;
+            }
+            return new { autoConnect = _auto };
+        }
         await _startup;
         while (IsScanning)
             await Task.Delay(50, _cts.Token);
@@ -228,7 +266,7 @@ public partial class MainViewModel : ObservableObject
         _cts.Token.ThrowIfCancellationRequested();
 
         if (command == "list")
-            return new { service = ServiceStatus, error = StartupError, endpoint = McpEndpoint, editors = EditorInstances.Select(Describe).ToArray() };
+            return new { autoConnect = _auto, service = ServiceStatus, error = StartupError, endpoint = McpEndpoint, editors = EditorInstances.Select(Describe).ToArray() };
 
         if (target == "--all" && command is "connect" or "disconnect")
         {
@@ -270,7 +308,7 @@ public partial class MainViewModel : ObservableObject
             throw new InvalidOperationException(editor.ErrorMessage ?? "No Hub-managed package to restore.");
 
         if (!connect || editor.State != EditorState.WaitingForCoplay)
-            await _sessions.ChangeAsync(editor, connect, _cts.Token);
+            await ChangeConnectionAsync(editor, connect);
 
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (connect && editor.State == EditorState.WaitingForCoplay && DateTime.UtcNow < deadline)
@@ -348,6 +386,12 @@ public partial class MainViewModel : ObservableObject
         }
 
         _sessions.Update(EditorInstances, connected);
+        _paused.RemoveWhere(editor => !EditorInstances.Contains(editor));
+        if (_auto && _ready)
+            foreach (var editor in EditorInstances.ToArray())
+                if (editor.State == EditorState.Available && !_paused.Contains(editor) && CanConnectEditor(editor)
+                    && !connected.Any(instance => instance.Matches(editor, EditorInstances)))
+                    _ = ConnectAvailableAsync(editor);
         RefreshCommands();
     }
 

@@ -26,11 +26,11 @@ sealed class Program
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
             if (args[0] is "--help" or "help" or "-h")
             {
-                Console.WriteLine("unity-relay list | status <project> | connect <project|--all> | disconnect <project|--all>");
+                Console.WriteLine("unity-relay auto on|off|status | list | status <project> | connect <project|--all> | disconnect <project|--all>");
                 Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
                 return 0;
             }
-            if (args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
+            if (args is not ["auto", "on" or "off" or "status"] && args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
             {
                 Console.WriteLine(JsonSerializer.Serialize(new HubResult(false, Error: "Invalid arguments. Run unity-relay --help."), HubControl.Json));
                 return 2;
