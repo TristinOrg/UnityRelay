@@ -26,10 +26,16 @@ sealed class Program
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
             if (args[0] is "--help" or "help" or "-h")
             {
-                Console.WriteLine("unity-relay auto on|off|status | list | status <project> | connect <project|--all> | disconnect <project|--all>");
+                Console.WriteLine("unity-relay auto on|off|status | list | resolve [directory] | status [project] | connect <project|--all> | disconnect <project|--all>");
                 Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
                 return 0;
             }
+            if (args is ["resolve"] or ["resolve", _])
+                args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
+            if (args is ["status" or "connect" or "disconnect"])
+                args = [args[0], "."];
+            if (args.Length == 2 && args[1] is "." or "..")
+                args[1] = Path.GetFullPath(args[1]);
             if (args is not ["auto", "on" or "off" or "status"] && args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
             {
                 Console.WriteLine(JsonSerializer.Serialize(new HubResult(false, Error: "Invalid arguments. Run unity-relay --help."), HubControl.Json));

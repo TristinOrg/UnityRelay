@@ -277,16 +277,7 @@ public partial class MainViewModel : ObservableObject
             return await Task.WhenAll(operations);
         }
 
-        var matches = EditorInstances.Where(editor =>
-            string.Equals(target, editor.ProjectPath, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(target, editor.ProjectName, StringComparison.OrdinalIgnoreCase) ||
-            target == editor.ProcessId.ToString()).ToArray();
-        if (matches.Length != 1)
-            throw new InvalidOperationException(matches.Length == 0
-                ? "No matching Unity Editor. Run list to find an open project."
-                : "Ambiguous target. Use the full project path or PID.");
-
-        return await ControlEditorAsync(command, matches[0]);
+        return await ControlEditorAsync(command, EditorTarget.Resolve(EditorInstances, target!));
     }
 
     private async Task<object> ControlEditorAsync(string command, EditorInstance editor)
