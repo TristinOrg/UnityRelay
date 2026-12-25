@@ -28,6 +28,7 @@ sealed class Program
             {
                 Console.WriteLine("unity-relay auto on|off|status | list | resolve [directory] | status [project] | connect <project|--all> | disconnect <project|--all>");
                 Console.WriteLine("unity-relay doctor [project] | wait [project] [--timeout seconds]");
+                Console.WriteLine("unity-relay tools [project] | call [project] <tool> [--args JSON|-]");
                 Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
                 return 0;
             }
@@ -53,6 +54,8 @@ sealed class Program
 
     private static async System.Threading.Tasks.Task<HubResult> RunAsync(string[] args)
     {
+        if (args[0] is "tools" or "call")
+            return await RelayCommands.ForwardAsync(args);
         if (args[0] is "doctor" or "wait")
             return await RelayCommands.CheckAsync(args);
         if (args is ["resolve"] or ["resolve", _])

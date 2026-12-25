@@ -43,6 +43,16 @@ public sealed class RelaySession : IAsyncDisposable
         }
     }
 
+    public Task<JsonNode> ListAsync(CancellationToken token) => RequestAsync("tools/list", new { }, token);
+
+    public Task<JsonNode> CallAsync(string name, JsonObject arguments, CancellationToken token)
+    {
+        if (name.Equals("set_active_instance", StringComparison.OrdinalIgnoreCase) ||
+            arguments.Any(pair => pair.Key.Equals("unity_instance", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Select the target through UnityRelay only.");
+        return RequestAsync("tools/call", new { name, arguments }, token);
+    }
+
     public async Task<JsonNode> ReadAdviceAsync(CancellationToken token)
     {
         var result = await RequestAsync("resources/read", new { uri = "mcpforunity://editor/state" }, token);

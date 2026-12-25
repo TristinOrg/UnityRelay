@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityRelay.Core.Mcp;
@@ -34,6 +35,32 @@ internal static class RelayCommands
             return new(editor, advice["ready_for_tools"]?.GetValue<bool>() == true, advice, null);
         }
         catch (Exception ex) when (!token.IsCancellationRequested) { return new(editor, false, null, ex.Message); }
+    }
+
+    public static async Task<HubResult> ForwardAsync(string[] args)
+    {
+        JsonObject arguments = new();
+        if (args is ["call", .., "--args", var json])
+        {
+            if (json == "-") json = await Console.In.ReadToEndAsync();
+            arguments = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Expected a JSON object.");
+            args = args[..^2];
+        }
+        if (args is not (["tools"] or ["tools", _] or ["call", _] or ["call", _, _]))
+            throw new ArgumentException("Expected tools [project] or call [project] <tool> [--args JSON|-].");
+        var list = args[0] == "tools";
+        var target = Target(args.Length == (list ? 2 : 3) ? args[1] : ".");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var token = timeout.Token;
+        var data = await QueryAsync("status", target, token);
+        var editor = data.Deserialize<Editor>(HubControl.Json)!;
+        if (editor.State != "Connected")
+            return new(false, editor, $"Editor is {editor.State}. Run unity-relay doctor.");
+        await using var session = await RelaySession.OpenAsync(editor.Project, editor.Path, token);
+        var result = list ? await session.ListAsync(token) : await session.CallAsync(args[^1], arguments, token);
+        var failed = result["isError"]?.GetValue<bool>() == true ||
+            result["structuredContent"]?["success"]?.ToString() == "false";
+        return new(!failed, new { session.Instance, result }, failed ? "Coplay tool failed." : null);
     }
 
     public static async Task<HubResult> CheckAsync(string[] args)
