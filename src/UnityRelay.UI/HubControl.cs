@@ -19,7 +19,7 @@ internal static class HubControl
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // Started on the Avalonia dispatcher so that every request uses the same UI-bound sessions.
-    public static async Task ListenAsync(MainViewModel model, CancellationToken token)
+    public static async Task ListenAsync(MainViewModel model, Action exit, CancellationToken token)
     {
         try
         {
@@ -33,13 +33,13 @@ internal static class HubControl
                     pipe.Dispose();
                     throw;
                 }
-                _ = ServeAsync(pipe, model, token);
+                _ = ServeAsync(pipe, model, exit, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private static async Task ServeAsync(NamedPipeServerStream pipe, MainViewModel model, CancellationToken token)
+    private static async Task ServeAsync(NamedPipeServerStream pipe, MainViewModel model, Action exit, CancellationToken token)
     {
         using (pipe)
         try
@@ -55,6 +55,13 @@ internal static class HubControl
                 if (line == null)
                     return;
                 var request = JsonSerializer.Deserialize<HubRequest>(line, Json) ?? throw new JsonException();
+                if (request.Command == "stop")
+                {
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(
+                        new HubResult(true, new { stopping = true }), Json));
+                    exit();
+                    return;
+                }
                 result = new HubResult(true, await model.ControlAsync(request.Command, request.Target));
             }
             catch (Exception ex) { result = new HubResult(false, Error: ex.Message); }
@@ -69,7 +76,11 @@ internal static class HubControl
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            try { await pipe.ConnectAsync(350); }
+            try { await pipe.ConnectAsync(request.Command == "stop" ? 2500 : 350); }
+            catch (TimeoutException) when (request.Command == "stop")
+            {
+                return new HubResult(false, Error: "No running Relay responded.");
+            }
             catch (TimeoutException)
             {
                 using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--background")

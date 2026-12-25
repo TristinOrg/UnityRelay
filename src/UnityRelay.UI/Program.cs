@@ -26,7 +26,7 @@ sealed class Program
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
             if (args[0] is "--help" or "help" or "-h")
             {
-                Console.WriteLine("unity-relay auto on|off|status | list | resolve [directory] | status [project] | connect <project|--all> | disconnect <project|--all>");
+                Console.WriteLine("unity-relay auto on|off|status | list | stop | resolve [directory] | status [project] | connect <project|--all> | disconnect <project|--all>");
                 Console.WriteLine("unity-relay doctor [project] | wait [project] [--timeout seconds]");
                 Console.WriteLine("unity-relay tools [project] | call [project] <tool> [--args JSON|-]");
                 Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
@@ -64,7 +64,7 @@ sealed class Program
             args = [args[0], "."];
         if (args.Length == 2 && args[1] is "." or "..")
             args[1] = Path.GetFullPath(args[1]);
-        if (args is not ["auto", "on" or "off" or "status"] && args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
+        if (args is not ["auto", "on" or "off" or "status"] && args is not ["list" or "stop"] && args is not ["connect" or "disconnect" or "status", _])
         {
             throw new ArgumentException("Invalid arguments. Run unity-relay --help.");
         }

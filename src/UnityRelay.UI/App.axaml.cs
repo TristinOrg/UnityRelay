@@ -101,7 +101,7 @@ public partial class App : Application
                 try
                 {
                     var startup = vm.StartAsync();
-                    var listener = HubControl.ListenAsync(vm, control.Token);
+                    var listener = HubControl.ListenAsync(vm, () => desktop.TryShutdown(), control.Token);
                     await startup;
                     await listener;
                 }
