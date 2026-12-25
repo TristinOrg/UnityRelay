@@ -3,12 +3,30 @@ using UnityRelay.Core.Models;
 namespace UnityRelay.Unity;
 
 /// <summary>
-/// Connects Unity projects by injecting and restoring the Hub-integrated Coplay package.
+/// Installs Coplay once and requests communication through an editor-specific Windows event.
 /// </summary>
 public sealed class UnityPackageConnector
 {
     private readonly CoplayPackageCache     _packageCache;
     private readonly InjectionRecoveryStore _recoveryStore;
+
+    private readonly Dictionary<EditorInstance, EventWaitHandle> _requests = [];
+
+    public bool IsRequested(EditorInstance editor) => _requests.ContainsKey(editor);
+    public bool IsAcknowledged(EditorInstance editor) =>
+        _requests.TryGetValue(editor, out var request) && request.WaitOne(0);
+
+    public void Release(EditorInstance editor)
+    {
+        if (_requests.Remove(editor, out var request))
+            request.Dispose();
+    }
+
+    public void ReleaseAll()
+    {
+        foreach (var request in _requests.Values) request.Dispose();
+        _requests.Clear();
+    }
 
     public UnityPackageConnector(CoplayPackageCache packageCache, InjectionRecoveryStore recoveryStore)
     {
@@ -21,63 +39,42 @@ public sealed class UnityPackageConnector
         IProgress<(int percent, string message)>?  progress   = null,
         CancellationToken                           ct         = default)
     {
-        if (!Directory.Exists(instance.ProjectPath))
-        {
-            instance.ErrorMessage = $"Project path not found: {instance.ProjectPath}";
-            return false;
-        }
-
         try
         {
-            var coplayPackagePath = await _packageCache.PrepareAsync(progress, ct);
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Relay transport requires Windows.");
+            var path = instance.ProjectPath;
+            if (UnityManifestManager.HasBackup(path))
+                throw new InvalidOperationException("Resolve the legacy package backup before installing Coplay.");
+            var installed = await UnityManifestManager.UsesPackageAsync(path, _packageCache.ResidentPath, ct);
+            if (!installed && await UnityManifestManager.HasProjectCoplayAsync(path, ct))
+                throw new InvalidOperationException("Existing Coplay installation is not managed by UnityRelay.");
 
-            progress?.Report((40, "Backing up Unity package state ..."));
-            await UnityManifestManager.BackupAsync(instance.ProjectPath, ct);
-            await _recoveryStore.RegisterAsync(instance.ProjectPath, ct);
-
-            progress?.Report((60, "Injecting cached Coplay package ..."));
-            await UnityManifestManager.InjectDependenciesAsync(
-                instance.ProjectPath,
-                coplayPackagePath,
-                ct);
-
-            progress?.Report((100, "Cached Coplay package injected. Waiting for Unity package reload ..."));
+            if (!installed || !File.Exists(Path.Combine(_packageCache.ResidentPath, "package.json")))
+            {
+                var package = await _packageCache.PrepareAsync(progress, ct);
+                if (!installed)
+                {
+                    progress?.Report((60, "Installing persistent Coplay package ..."));
+                    await UnityManifestManager.InjectDependenciesAsync(path, package, ct, requireAbsent: true);
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            if (!IsRequested(instance))
+                _requests.Add(instance, new EventWaitHandle(false, EventResetMode.ManualReset,
+                    $@"Local\UnityRelay.Connect.{instance.ProcessId}"));
+            progress?.Report((100, "Waiting for Coplay transport ..."));
             return true;
         }
         catch (Exception ex)
         {
             instance.ErrorMessage = $"Connect failed: {ex.Message}";
-            try
-            {
-                if (await UnityManifestManager.RestoreAsync(instance.ProjectPath, CancellationToken.None))
-                    await _recoveryStore.CompleteAsync(instance.ProjectPath, CancellationToken.None);
-            }
-            catch { }
-            return false;
-        }
-    }
-
-    public async Task<bool> DisconnectAsync(EditorInstance instance, CancellationToken ct = default)
-    {
-        try
-        {
-            if (!UnityManifestManager.HasBackup(instance.ProjectPath))
-                return !await UnityManifestManager.IsInjectedAsync(instance.ProjectPath, ct);
-
-            var restored = await UnityManifestManager.RestoreAsync(instance.ProjectPath, ct);
-            if (restored)
-                await _recoveryStore.CompleteAsync(instance.ProjectPath, ct);
-            return restored;
-        }
-        catch (Exception ex)
-        {
-            instance.ErrorMessage = $"Disconnect failed: {ex.Message}";
             return false;
         }
     }
 
     /// <summary>
-    /// Restores projects left mutated by an unclean Hub shutdown.
+    /// Restores temporary injections from versions predating persistent installs.
     /// </summary>
     public async Task<IReadOnlyList<string>> RecoverPendingAsync(
         CancellationToken ct = default, Action<string, string>? onConflict = null)

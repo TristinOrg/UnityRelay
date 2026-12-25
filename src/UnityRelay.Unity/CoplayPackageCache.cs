@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace UnityRelay.Unity;
 
 /// <summary>
-/// Downloads, integrates, and validates one local Coplay Unity package for the Hub.
+/// Prepares a stable, versioned Coplay package in the local cache.
 /// </summary>
 public sealed class CoplayPackageCache : IDisposable
 {
@@ -13,31 +13,84 @@ public sealed class CoplayPackageCache : IDisposable
 
     private const string IntegrationRelativePath = "Editor/HubIntegration/HubAutoConnect.cs";
     private const string IntegrationSource = """
+        using System;
+        using System.Runtime.InteropServices;
         using MCPForUnity.Editor.Services;
         using UnityEditor;
 
         namespace MCPForUnity.Editor.HubIntegration
         {
-            /// <summary>
-            /// Connects this Unity Editor to the MCP Hub-managed Coplay server.
-            /// </summary>
+            /// <summary>Follows a process-scoped Relay request without changing Unity assets.</summary>
             [InitializeOnLoad]
             internal static class HubAutoConnect
             {
+        #if UNITY_EDITOR_WIN
+                private const uint ModifyState = 2;
+                private static readonly string Signal = @"Local\UnityRelay.Connect." + System.Diagnostics.Process.GetCurrentProcess().Id;
+                private static double nextCheck;
+                private static bool busy;
+                private static bool requested;
+
+                [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+                private static extern IntPtr OpenEvent(uint access, bool inherit, string name);
+                [DllImport("kernel32.dll")]
+                private static extern bool SetEvent(IntPtr handle);
+                [DllImport("kernel32.dll")]
+                private static extern bool CloseHandle(IntPtr handle);
+
                 static HubAutoConnect()
                 {
-                    EditorPrefs.SetBool("MCPForUnity.UseHttpTransport", true);
-                    EditorPrefs.SetString("MCPForUnity.HttpTransportScope", "local");
-                    EditorPrefs.SetString("MCPForUnity.HttpUrl", "http://127.0.0.1:8080");
-                    EditorApplication.delayCall += Connect;
+                    EditorApplication.update += Update;
                 }
 
-                private static async void Connect()
+                private static async void Update()
                 {
-                    var bridge = new BridgeControlService();
-                    if (!bridge.IsRunning)
-                        await bridge.StartAsync();
+                    if (busy || EditorApplication.timeSinceStartup < nextCheck)
+                        return;
+
+                    nextCheck = EditorApplication.timeSinceStartup + 0.4;
+                    busy      = true;
+                    try
+                    {
+                        // Never retain the handle across an await. Relay owns its lifetime.
+                        var handle = OpenEvent(ModifyState, false, Signal);
+                        if (handle == IntPtr.Zero)
+                        {
+                            if (requested || HttpBridgeReloadHandler.IsResumePending)
+                            {
+                                HttpBridgeReloadHandler.CancelPendingResume();
+                                await MCPServiceLocator.Bridge.StopAsync();
+                                requested = false;
+                            }
+                            return;
+                        }
+
+                        try { SetEvent(handle); }
+                        finally { CloseHandle(handle); }
+
+                        if (!requested)
+                        {
+                            EditorPrefs.SetBool("MCPForUnity.UseHttpTransport", true);
+                            EditorPrefs.SetString("MCPForUnity.HttpTransportScope", "local");
+                            EditorPrefs.SetString("MCPForUnity.HttpUrl", "http://127.0.0.1:8080");
+                            requested = true;
+                        }
+
+                        var bridge = MCPServiceLocator.Bridge;
+                        if (!bridge.IsRunning && !HttpBridgeReloadHandler.IsResumePending)
+                        {
+                            await bridge.StartAsync();
+                            nextCheck = EditorApplication.timeSinceStartup + 2;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        nextCheck = EditorApplication.timeSinceStartup + 5;
+                        UnityEngine.Debug.LogWarning("[UnityRelay] " + ex.Message);
+                    }
+                    finally { busy = false; }
                 }
+        #endif
             }
         }
         """;
@@ -59,6 +112,15 @@ public sealed class CoplayPackageCache : IDisposable
 
     public string PackagePath => Path.Combine(CacheRoot, PackageName, PackageVersion);
 
+    public string ResidentPath
+    {
+        get
+        {
+            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ActivityBridge.Source + IntegrationSource));
+            return Path.Combine(CacheRoot, PackageName, $"{PackageVersion}-activity-{Convert.ToHexString(hash, 0, 6)}");
+        }
+    }
+
     public string BundledPackagePath => Path.Combine(
         _applicationRoot,
         "packages",
@@ -75,13 +137,13 @@ public sealed class CoplayPackageCache : IDisposable
         await _prepareLock.WaitAsync(cancellationToken);
         try
         {
-            if (await IsValidAsync(BundledPackagePath, cancellationToken))
+            if (await IsValidAsync(BundledPackagePath, cancellationToken, false))
             {
                 progress?.Report((35, $"Using bundled Coplay package {PackageVersion}"));
                 return await PrepareActivityPackageAsync(BundledPackagePath, cancellationToken);
             }
 
-            if (await IsValidAsync(PackagePath, cancellationToken))
+            if (await IsValidAsync(PackagePath, cancellationToken, false))
             {
                 progress?.Report((35, $"Using cached Coplay package {PackageVersion}"));
                 return await PrepareActivityPackageAsync(PackagePath, cancellationToken);
@@ -144,9 +206,7 @@ public sealed class CoplayPackageCache : IDisposable
 
     private async Task<string> PrepareActivityPackageAsync(string source, CancellationToken token)
     {
-        // Keep existing installs and running editors on their original package.
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ActivityBridge.Source + IntegrationSource));
-        var destination = Path.Combine(CacheRoot, PackageName, $"{PackageVersion}-activity-{Convert.ToHexString(hash, 0, 6)}");
+        var destination = ResidentPath;
         if (await IsValidAsync(destination, token) &&
             await File.ReadAllTextAsync(Path.Combine(destination, ActivityBridge.RelativePath), token) == ActivityBridge.Source)
             return destination;
@@ -156,6 +216,7 @@ public sealed class CoplayPackageCache : IDisposable
         try
         {
             await Task.Run(() => CopyPackage(source, stage, token), token);
+            await InstallIntegrationAsync(stage, token);
             var recorder = Path.Combine(stage, ActivityBridge.RelativePath);
             if (!File.Exists(recorder))
                 throw new InvalidDataException("Coplay activity recorder is missing.");
@@ -181,7 +242,7 @@ public sealed class CoplayPackageCache : IDisposable
         }
     }
 
-    private static async Task<bool> IsValidAsync(string packagePath, CancellationToken cancellationToken)
+    private static async Task<bool> IsValidAsync(string packagePath, CancellationToken cancellationToken, bool checkIntegration = true)
     {
         var manifestPath = Path.Combine(packagePath, "package.json");
         if (!File.Exists(manifestPath))
@@ -196,7 +257,7 @@ public sealed class CoplayPackageCache : IDisposable
                    && root.TryGetProperty("version", out var version)
                    && name.GetString() == PackageName
                    && version.GetString() == PackageVersion
-                   && await HasValidIntegrationAsync(packagePath, cancellationToken);
+                   && (!checkIntegration || await HasValidIntegrationAsync(packagePath, cancellationToken));
         }
         catch (JsonException) { return false; }
         catch (IOException) { return false; }

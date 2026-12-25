@@ -18,8 +18,9 @@ public sealed class EditorSessions(UnityPackageConnector connector)
     public Task<IReadOnlyList<string>> RecoverAsync(CancellationToken token = default)
         => connector.RecoverPendingAsync(token, (path, error) => _conflicts[path] = error);
 
-    public Task<bool> DisconnectAsync(EditorInstance editor)
-        => connector.DisconnectAsync(editor);
+    public bool IsRequested(EditorInstance editor) => connector.IsRequested(editor);
+    public void Release(EditorInstance editor) => connector.Release(editor);
+    public void ReleaseAll() => connector.ReleaseAll();
 
     public async Task ChangeAsync(EditorInstance target, bool connect, CancellationToken token)
     {
@@ -33,9 +34,13 @@ public sealed class EditorSessions(UnityPackageConnector connector)
             if (target.State == EditorState.Connecting)
                 target.Progress = update.message;
         });
-        var operation = connect
-            ? connector.ConnectAsync(target, progress, token)
-            : connector.DisconnectAsync(target, token);
+        if (!connect)
+        {
+            connector.Release(target);
+            Changed?.Invoke();
+            return;
+        }
+        var operation = connector.ConnectAsync(target, progress, token);
         _operations.Add(target.ProjectPath, operation);
         Changed?.Invoke();
         try
@@ -46,7 +51,7 @@ public sealed class EditorSessions(UnityPackageConnector connector)
                 return;
             }
             _conflicts.Remove(target.ProjectPath);
-            target.State = connect ? EditorState.WaitingForCoplay : EditorState.Available;
+            target.State = EditorState.WaitingForCoplay;
         }
         finally
         {
@@ -68,12 +73,14 @@ public sealed class EditorSessions(UnityPackageConnector connector)
                 editor.ErrorMessage = error;
                 continue;
             }
-            if (!UnityManifestManager.HasBackup(editor.ProjectPath))
+            var registered = connected.Any(instance => instance.Matches(editor, editors));
+            if (!connector.IsRequested(editor))
             {
-                editor.State = EditorState.Available;
+                if (editor.State != EditorState.Disconnecting || !registered)
+                    editor.State = EditorState.Available;
                 continue;
             }
-            editor.State = connected.Any(instance => instance.Matches(editor, editors))
+            editor.State = registered && connector.IsAcknowledged(editor)
                 ? EditorState.Connected
                 : EditorState.WaitingForCoplay;
         }

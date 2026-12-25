@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace UnityRelay.Unity;
 
 /// <summary>
-/// Applies and restores transactional Unity package changes made by the Hub.
+/// Installs the resident package and supports recovery of legacy temporary injections.
 /// </summary>
 public static class UnityManifestManager
 {
@@ -72,12 +72,12 @@ public static class UnityManifestManager
     }
 
     /// <summary>
-    /// Injects the Hub-integrated local Coplay dependency into manifest.json.
+    /// Adds the Relay-integrated Coplay dependency to manifest.json.
     /// </summary>
     public static async Task InjectDependenciesAsync(
         string projectPath,
         string coplayPackagePath,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool requireAbsent = false)
     {
         var manifestPath = GetManifestPath(projectPath);
         if (!File.Exists(manifestPath))
@@ -86,6 +86,10 @@ public static class UnityManifestManager
         var json = await File.ReadAllTextAsync(manifestPath, System.Text.Encoding.UTF8, ct);
         var doc  = JsonNode.Parse(json) ?? new JsonObject();
         var deps = doc["dependencies"] as JsonObject ?? new JsonObject();
+
+        if (requireAbsent && (deps.ContainsKey(CoplayPackageName) ||
+            Directory.Exists(Path.Combine(projectPath, "Packages", CoplayPackageName))))
+            throw new InvalidOperationException("A project-owned Coplay package already exists.");
 
         deps[CoplayPackageName] = ToFileDependency(manifestPath, coplayPackagePath);
         doc["dependencies"]    = deps;
@@ -170,6 +174,14 @@ public static class UnityManifestManager
         }
     }
 
+    public static async Task<bool> UsesPackageAsync(string projectPath, string packagePath, CancellationToken token)
+    {
+        var manifest = GetManifestPath(projectPath);
+        var text = await File.ReadAllTextAsync(manifest, token);
+        var dependency = JsonNode.Parse(text)?["dependencies"]?[CoplayPackageName]?.GetValue<string>();
+        return string.Equals(dependency, ToFileDependency(manifest, packagePath), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<bool> HasProjectCoplayAsync(string projectPath, CancellationToken token)
     {
         if (Directory.Exists(Path.Combine(projectPath, "Packages", CoplayPackageName)))
@@ -181,7 +193,7 @@ public static class UnityManifestManager
     }
 
     /// <summary>
-    /// Check whether a backup exists (used to determine if restore is needed).
+    /// Check whether a legacy backup still needs recovery.
     /// </summary>
     public static bool HasBackup(string projectPath)
         => File.Exists(Path.Combine(GetBackupDir(projectPath), ManifestFileName));
