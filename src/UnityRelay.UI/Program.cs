@@ -27,32 +27,45 @@ sealed class Program
             if (args[0] is "--help" or "help" or "-h")
             {
                 Console.WriteLine("unity-relay auto on|off|status | list | resolve [directory] | status [project] | connect <project|--all> | disconnect <project|--all>");
+                Console.WriteLine("unity-relay doctor [project] | wait [project] [--timeout seconds]");
                 Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
                 return 0;
             }
-            if (args is ["resolve"] or ["resolve", _])
-                args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
-            if (args is ["status" or "connect" or "disconnect"])
-                args = [args[0], "."];
-            if (args.Length == 2 && args[1] is "." or "..")
-                args[1] = Path.GetFullPath(args[1]);
-            if (args is not ["auto", "on" or "off" or "status"] && args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
+            try
             {
-                Console.WriteLine(JsonSerializer.Serialize(new HubResult(false, Error: "Invalid arguments. Run unity-relay --help."), HubControl.Json));
-                return 2;
+                var result = RunAsync(args).GetAwaiter().GetResult();
+                Console.WriteLine(JsonSerializer.Serialize(result, HubControl.Json));
+                return result.Ok ? 0 : 1;
             }
-            var request = new HubRequest(args[0], args.Length == 2 ? args[1] : null);
-            var result = HubControl.SendAsync(request).GetAwaiter().GetResult();
-            Console.WriteLine(JsonSerializer.Serialize(result, HubControl.Json));
-            return result.Ok ? 0 : 1;
+            catch (Exception ex)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new HubResult(false, Error: ex.Message), HubControl.Json));
+                return ex is ArgumentException ? 2 : 1;
+            }
         }
 
         // A second Hub must never recover the running Hub's package transactions.
-        // Share the legacy mutex with installed versions that use the same recovery journal.
         using var instance = new Mutex(true, "Tristin.UnityMCPHub", out var first);
         if (first)
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
+    }
+
+    private static async System.Threading.Tasks.Task<HubResult> RunAsync(string[] args)
+    {
+        if (args[0] is "doctor" or "wait")
+            return await RelayCommands.CheckAsync(args);
+        if (args is ["resolve"] or ["resolve", _])
+            args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
+        if (args is ["status" or "connect" or "disconnect"])
+            args = [args[0], "."];
+        if (args.Length == 2 && args[1] is "." or "..")
+            args[1] = Path.GetFullPath(args[1]);
+        if (args is not ["auto", "on" or "off" or "status"] && args is not ["list"] && args is not ["connect" or "disconnect" or "status", _])
+        {
+            throw new ArgumentException("Invalid arguments. Run unity-relay --help.");
+        }
+        return await HubControl.SendAsync(new HubRequest(args[0], args.Length == 2 ? args[1] : null));
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.

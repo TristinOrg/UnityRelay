@@ -43,6 +43,16 @@ public sealed class RelaySession : IAsyncDisposable
         }
     }
 
+    public async Task<JsonNode> ReadAdviceAsync(CancellationToken token)
+    {
+        var result = await RequestAsync("resources/read", new { uri = "mcpforunity://editor/state" }, token);
+        var payload = JsonNode.Parse(result["contents"]![0]!["text"]!.GetValue<string>());
+        var state = payload?["data"];
+        if (state?["unity"]?["instance_id"]?.ToString() != Instance)
+            throw new InvalidOperationException(payload?["message"]?.ToString() ?? "Unverified editor state.");
+        return state["advice"]?.DeepClone() ?? throw new InvalidOperationException("Missing Coplay readiness advice.");
+    }
+
     private async Task<JsonNode> RequestAsync(string method, object parameters, CancellationToken token)
     {
         var id = ++_id;
