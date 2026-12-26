@@ -74,8 +74,8 @@ internal static class HubControl
                         await monitor;
                     }
                 }
-                else if (request.Command == "request")
-                    result = model.GetRequest(request.Target);
+                else if (request.Command is "request" or "request-result")
+                    result = model.GetRequest(request.Target, request.Command == "request-result");
                 else if (request.Command is "events" or "activity-query")
                     result = await model.EventsAsync(request.Command, request.Target, token);
                 else

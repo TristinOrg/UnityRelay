@@ -285,7 +285,7 @@ public static class RelayOutput
     {
         var small = new JsonObject { ["ok"] = output["ok"]?.DeepClone(), ["truncated"] = true };
         var data = output["data"] as JsonObject;
-        foreach (var key in new[] { "requestId", "status", "sent", "instance", "project", "pid", "error" })
+        foreach (var key in new[] { "requestId", "status", "sent", "instance", "retained", "project", "pid", "error" })
         {
             if ((output[key] ?? data?[key]) is not JsonValue value) continue;
             small[key] = value.DeepClone();

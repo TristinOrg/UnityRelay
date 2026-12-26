@@ -63,14 +63,14 @@ public sealed class RequestJournal
         return "Failed";
     }
 
-    public void Finish(string id, string state, string? error = null)
+    public Receipt? Finish(string id, string state, string? error = null)
     {
         lock (_sync)
         {
             var i = _history.FindIndex(r => r.RequestId == id && r.DurationMs == null);
-            if (i < 0) return;
+            if (i < 0) return null;
             var request = _history[i];
-            _history[i] = request with
+            return _history[i] = request with
             {
                 Status = state, Error = Clip(error),
                 DurationMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - request.Started).TotalMilliseconds)

@@ -36,8 +36,8 @@ sealed class Program
                     unity-relay context [project|--all] [--scene] [--last 0..60]
                     unity-relay doctor [project|--all] | wait [project] [--timeout seconds]
                     unity-relay tools [project] [--search text|--params name|--schema name]
-                    unity-relay call [project] <tool> [--args JSON|-] [--id key]
-                    unity-relay request [id|--last 1..256]
+                    unity-relay call [project] <tool> [--args JSON|-] [--id key] [--keep-result]
+                    unity-relay request [id [--result]|--last 1..256]
                     unity-relay activity [project|--all] [--last 1..60] [--since n] [--changes|--errors]
                     unity-relay watch [project|--all] [--since n] [--json] [--once]
                     tools/call: --wait. context/doctor/wait/tools/call: --timeout 1..360, --session client-key.

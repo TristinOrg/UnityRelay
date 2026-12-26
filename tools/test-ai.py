@@ -71,6 +71,14 @@ def verify(project):
     request = run("request", key)[0]["data"]
     assert request["status"] == "Succeeded" and request["instance"] == report["instance"]
     assert request["source"] == "cli"
+    assert run("request", key, "--result", success=False)[0]["status"] == "Succeeded"
+    saved, _ = run("call", project, "manage_scene", "--args", "-", "--keep-result",
+                   "--fields", "path", "--session", scope)
+    assert saved["retained"] and "isDirty" not in saved["data"]
+    reread, _ = run("request", saved["requestId"], "--result", "--fields", "path,isDirty")
+    assert reread["instance"] == report["instance"] and "isDirty" in reread["data"]
+    assert reread["data"]["path"] == saved["data"]["path"]
+    assert run("request", saved["requestId"], "--result", "--raw")[0]["data"]["result"]["content"]
     page = run("activity", project, "--since", str(before))[0]["data"]
     assert page["total"] > before and page["entries"]
     print(name, "o200k_base tokens" if encoding else "characters",
@@ -87,4 +95,4 @@ assert len(set(instances)) == len(instances)
 events = subprocess.check_output([exe, "watch", "--all", "--once", "--since", cursor],
                                  encoding="utf-8", timeout=20)
 assert any(json.loads(line)["event"] == "activity" for line in events.splitlines())
-print("Routing, receipts, projection, activity and watch passed.")
+print("Routing, receipts, result retention, projection, activity and watch passed.")

@@ -360,6 +360,7 @@ public partial class MainViewModel : ObservableObject
         try
         {
             IsScanning = true;
+            _results.Prune(Environment.TickCount64);
             var token = _cts.Token;
             var detected = await Task.Run(() => _detector.DetectAsync(token), token);
             token.ThrowIfCancellationRequested();

@@ -13,15 +13,21 @@ namespace UnityRelay.UI.ViewModels;
 public partial class MainViewModel
 {
     private RequestJournal Journal => _mcpProxy.Requests;
+    private readonly TemporaryResults _results = new();
 
-    internal HubResult GetRequest(string? id)
+    internal HubResult GetRequest(string? id, bool includeResult)
     {
-        if (id?.StartsWith("last:") == true && int.TryParse(id[5..], out var count) && count is >= 1 and <= 256)
+        if (!includeResult && id?.StartsWith("last:") == true && int.TryParse(id[5..], out var count) && count is >= 1 and <= 256)
             return new(true, Journal.Recent(count));
         var receipt = Journal.Find(id ?? "");
-        return receipt == null
-            ? new(false, Error: "No retained receipt. This does not prove the operation was never sent.")
-            : new(true, receipt);
+        if (receipt == null)
+            return new(false, Error: "No retained receipt. This does not prove the operation was never sent.");
+        if (!includeResult) return new(true, receipt);
+        var result = _results.Read(receipt, Environment.TickCount64);
+        if (result == null)
+            return new(false, new { receipt.Instance, receipt.RequestId, receipt.Status },
+                "Result not retained or expired. Check the receipt and target before retrying.");
+        return new(true, new { receipt.Instance, receipt.RequestId, receipt.Status, result });
     }
 
     internal async Task<HubResult> AutomateAsync(Automation op, CancellationToken stopping, CancellationToken caller)
@@ -196,8 +202,13 @@ public partial class MainViewModel
                 (result["content"] is JsonArray { Count: > 0 } content ? Value(content[0]?["text"]) : null)
                 ?? "Coplay tool failed." : null;
             var outcome = !failed ? "Succeeded" : RequestJournal.FailureState(reason);
-            Journal.Finish(id!, outcome, reason);
+            var receipt = Journal.Finish(id!, outcome, reason);
             reusable = !failed;
+            if (!failed && op.KeepResult)
+            {
+                var retained = _results.Keep(receipt, result, Environment.TickCount64);
+                return new(true, new { instance, requestId = id, status = outcome, retained, result });
+            }
             return new(!failed, new { instance, requestId = id, status = outcome, result },
                 failed ? outcome == "Unknown" ? "Result unknown. Verify before retrying." : "Coplay tool failed." : null);
         }

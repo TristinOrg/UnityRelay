@@ -10,7 +10,7 @@ namespace UnityRelay.UI;
 /// <summary>Validated on both sides of the local control pipe.</summary>
 internal sealed record Automation(string Command, string Target, string? Tool, JsonObject? Arguments,
     bool Wait, int Seconds, string? Scope, string? RequestId, int Last, bool Scene,
-    string? Search = null, bool Parameters = false, bool NamesOnly = false)
+    string? Search = null, bool Parameters = false, bool NamesOnly = false, bool KeepResult = false)
 {
     public void Validate()
     {
@@ -43,6 +43,8 @@ internal static class RelayCommands
         }
         if (args is ["request", var id] && !id.StartsWith("--"))
             return await HubControl.SendAsync(new("request", id));
+        if (args is ["request", var key, "--result"] && !key.StartsWith("--"))
+            return await HubControl.SendAsync(new("request-result", key));
         if (args is ["resolve"] or ["resolve", _])
             args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
         if (args is ["status" or "connect" or "disconnect"]) args = [args[0], "."];
@@ -89,6 +91,7 @@ internal static class RelayCommands
             {
                 case "--args" when command == "call": json = Take(); break;
                 case "--id" when command == "call": requestId = Take(); break;
+                case "--keep-result" when command == "call": break;
                 case "--wait" when command is "call" or "tools": wait = true; break;
                 case "--search" when command == "tools": search = Take(); break;
                 case "--params" or "--schema" when command == "tools" && schema == null: schema = Take(); break;
@@ -110,7 +113,8 @@ internal static class RelayCommands
             arguments = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Expected a JSON object.");
         if (command == "call") requestId ??= Guid.NewGuid().ToString("N")[..16];
         var op = new Automation(command, target, command == "call" ? positionals[^1] : schema, arguments,
-            wait, seconds, scope, requestId, last, scene, search, options.Contains("--params"), command == "tools" && !raw);
+            wait, seconds, scope, requestId, last, scene, search, options.Contains("--params"), command == "tools" && !raw,
+            options.Contains("--keep-result"));
         op.Validate();
         return await HubControl.SendAsync(new("automate", target, op));
     }
