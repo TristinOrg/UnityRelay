@@ -15,7 +15,7 @@ internal sealed record Automation(string Command, string Target, string? Tool, J
     public void Validate()
     {
         if (Command is not ("context" or "doctor" or "wait" or "call" or "tools") ||
-            string.IsNullOrWhiteSpace(Target) || (Target == "--all" && Command is not ("context" or "doctor")) ||
+            string.IsNullOrWhiteSpace(Target) || (Target == "--all" && Command is not ("context" or "doctor" or "wait")) ||
             Seconds is < 1 or > 360 || Last is < 0 or > 60 || Scope is { Length: 0 or > 96 })
             throw new ArgumentException("Invalid operation, target, session or limit.");
         if (Command == "call")

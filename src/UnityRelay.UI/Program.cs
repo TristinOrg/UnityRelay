@@ -34,7 +34,7 @@ sealed class Program
                     unity-relay auto|auto-install on|off|status
                     unity-relay package status|install|update|repair|uninstall [project]
                     unity-relay context [project|--all] [--scene] [--last 0..60]
-                    unity-relay doctor [project|--all] | wait [project] [--timeout seconds]
+                    unity-relay doctor [project|--all] | wait [project|--all] [--timeout seconds]
                     unity-relay tools [project] [--search text|--params name|--schema name]
                     unity-relay call [project] <tool> [--args JSON|-] [--id key] [--keep-result]
                     unity-relay request [id [--result]|--last 1..256]

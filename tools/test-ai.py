@@ -87,8 +87,12 @@ def verify(project):
     return tools["instance"]
 
 
-snapshot = subprocess.check_output([exe, "watch", "--all", "--once"], encoding="utf-8", timeout=20)
-cursor = str(json.loads(snapshot)["id"])
+snapshot = json.loads(subprocess.check_output([exe, "watch", "--all", "--once"], encoding="utf-8", timeout=20))
+cursor = str(snapshot["id"])
+if {editor["project"] for editor in snapshot["editors"]} == set(args.projects):
+    ready = run("wait", "--all", "--timeout", "60")[0]["data"]["reports"]
+    assert {item["editor"]["pid"] for item in ready} == {editor["pid"] for editor in snapshot["editors"]}
+    assert all(item["ready"] for item in ready)
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
     instances = list(pool.map(verify, args.projects))
 assert len(set(instances)) == len(instances)

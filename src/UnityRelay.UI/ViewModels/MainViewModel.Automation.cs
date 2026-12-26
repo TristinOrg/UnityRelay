@@ -48,7 +48,7 @@ public partial class MainViewModel
                 if (editors.Length == 0) return new(false, Error: "No open Unity Editors.");
                 var reports = await Task.WhenAll(editors.Select(e => RunForEditorAsync(e, op, token, budget.Token)));
                 var ok = reports.All(r => r.Ok);
-                if (op.Command == "doctor")
+                if (op.Command is "doctor" or "wait")
                     return new(ok, new { service = ServiceStatus, reports = reports.Select(r => r.Data).ToArray() },
                         ok ? null : "At least one editor is not ready.");
                 return new(ok, reports.Select(r => r.Data).ToArray(), ok ? null : "Some projects are unavailable.");
