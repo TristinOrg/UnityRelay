@@ -100,6 +100,7 @@ internal static class HubControl
 
     public static async Task<HubResult> SendAsync(HubRequest request)
     {
+        var submitted = false;
         try
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut,
@@ -121,9 +122,15 @@ internal static class HubControl
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
             using var reader = new StreamReader(pipe);
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
+            submitted = true;
             await writer.WriteLineAsync(JsonSerializer.Serialize(request, Json));
             var line = await reader.ReadLineAsync(timeout.Token);
             return JsonSerializer.Deserialize<HubResult>(line ?? throw new IOException("Hub closed."), Json)!;
+        }
+        catch (Exception ex) when (submitted && request.Operation?.RequestId != null)
+        {
+            return new HubResult(false, new { request.Operation.RequestId, status = "Unknown" },
+                $"Control connection lost. Check the request before retrying. {ex.Message}");
         }
         catch (TimeoutException)
         {

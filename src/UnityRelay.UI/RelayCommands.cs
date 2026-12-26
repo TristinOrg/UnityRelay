@@ -103,6 +103,7 @@ internal static class RelayCommands
         JsonObject? arguments = null;
         if (json != null)
             arguments = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Expected a JSON object.");
+        if (command == "call") requestId ??= Guid.NewGuid().ToString("N")[..16];
         var op = new Automation(command, target, command == "call" ? positionals[^1] : schema, arguments,
             wait, seconds, scope, requestId, last, scene);
         op.Validate();
