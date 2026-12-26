@@ -57,6 +57,25 @@ public sealed class RelayEventStreamTests
     }
 
     [Fact]
+    public void WatchScopeIgnoresOtherEditorsAndDetectsAnOverlappingRestart()
+    {
+        var stream = new RelayEventStream();
+        var quiet = Editor(1);
+        var busy = Editor(2);
+        stream.Update([quiet, busy], new Dictionary<EditorInstance, CoplayActivityLog>());
+        var since = stream.Cursor;
+        for (var i = 0; i < 100; i++) stream.ObserveReadiness(busy, i % 2 == 0);
+        Assert.True(stream.GapThrough(null) > since);
+        Assert.True(stream.GapThrough(busy.ProjectPath) > since);
+        Assert.True(stream.GapThrough(quiet.ProjectPath) <= since);
+        Assert.Empty(stream.Read(since, quiet.ProjectPath));
+        Assert.False(stream.HasReset(since, stream.Epoch));
+        Assert.False(stream.HasReset(since, null));
+        Assert.True(stream.HasReset(since, new RelayEventStream().Epoch));
+        Assert.True(stream.HasReset(stream.Cursor + 1, null));
+    }
+
+    [Fact]
     public async Task BurstIsReplayedOnceAndActivityLimitsApplyAfterFiltering()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -96,6 +115,9 @@ public sealed class RelayEventStreamTests
         Assert.Empty(log.Query(2, 1, false, true));
         Assert.Throws<ArgumentException>(() => log.Query(0, 61, false, false));
         stream.Update([], logs);
-        Assert.Equal("closed", Assert.Single(stream.Read(start, null)).Event);
+        var afterClose = stream.Read(start, null);
+        Assert.Equal(["gap", "closed"], afterClose.Select(item => item.Event).ToArray());
+        Assert.All(afterClose, item => Assert.Null(item.Summary));
+        Assert.Equal("closed", Assert.Single(stream.Read(afterClose[0].Id, null)).Event);
     }
 }

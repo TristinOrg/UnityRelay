@@ -9,7 +9,8 @@ using UnityRelay.Unity;
 namespace UnityRelay.UI;
 
 /// <summary>Local pipe request shared by activity queries and watch clients.</summary>
-internal sealed record EventQuery(string Target, long? Since, int Last, bool Changes, bool Errors, bool Poll = false)
+internal sealed record EventQuery(string Target, long? Since, int Last, bool Changes, bool Errors,
+    bool Poll = false, string? Epoch = null)
 {
     public static EventQuery Parse(string[] args)
     {
@@ -89,6 +90,7 @@ internal static class RelayWatch
             {
                 Target = page.GetProperty("target").GetString()!,
                 Since = page.GetProperty("cursor").GetInt64(),
+                Epoch = page.TryGetProperty("epoch", out var epoch) ? epoch.GetString() : null,
                 Poll = true
             };
         }

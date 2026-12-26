@@ -29,6 +29,13 @@ public sealed class CoplayActivityLog : IDisposable
     public event Action? Changed;
     public IReadOnlyList<ActivityEntry> Entries => _entries;
 
+    /// <summary>Distinguish expired history and a restarted editor from an empty incremental result.</summary>
+    public static (long? Gap, bool? Reset) CheckCursor(long? since, long total)
+    {
+        if (since > total) return (null, true);
+        return (since < total - Capacity ? total - Capacity : null, null);
+    }
+
     /// <summary>Apply filters before limiting the newest entries. Sequence numbers are per editor.</summary>
     public ActivityEntry[] Query(long since, int last, bool changes, bool errors)
     {

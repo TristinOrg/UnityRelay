@@ -5,6 +5,19 @@ namespace UnityRelay.Unity.Tests;
 
 public sealed class CoplayActivityLogTests
 {
+    [Theory]
+    [InlineData(null, 100, null, null)]
+    [InlineData(0L, 60, null, null)]
+    [InlineData(0L, 61, 1L, null)]
+    [InlineData(38L, 100, 40L, null)]
+    [InlineData(40L, 100, null, null)]
+    [InlineData(100L, 100, null, null)]
+    [InlineData(100L, 0, null, true)]
+    public void IncrementalHistoryReportsOnlyMissingOrInvalidCursors(long? since, long total, long? gap, bool? reset)
+    {
+        Assert.Equal((gap, reset), CoplayActivityLog.CheckCursor(since, total));
+    }
+
     [Fact]
     public async Task ActivityIsIsolatedAndExpiresWhenListenerIsDisposed()
     {

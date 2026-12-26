@@ -13,6 +13,7 @@ public sealed class RelayEventStream
     {
         public EditorState State = state;
         public long Sequence;
+        public long EvictedThrough;
         public bool? Ready;
     }
 
@@ -21,6 +22,7 @@ public sealed class RelayEventStream
     private TaskCompletionSource? _notification;
 
     public long Cursor { get; private set; }
+    public string Epoch { get; } = Guid.NewGuid().ToString("N");
     public long EvictedThrough { get; private set; }
     public Task Changed => (_notification ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
@@ -30,8 +32,13 @@ public sealed class RelayEventStream
         foreach (var previous in _tracked.Keys.Where(e => !editors.Contains(e)).ToArray())
         {
             _tracked.Remove(previous);
-            // Drop operation summaries on editor exit, just like the Activity panel.
-            _events.RemoveAll(item => item.Event.Pid == previous.ProcessId && item.Event.Summary != null);
+            // Erase private activity on close but let a lagging watcher detect the missing calls.
+            var last = _events.FindLastIndex(item => item.Event.Pid == previous.ProcessId && item.Event.Summary != null);
+            if (last >= 0)
+            {
+                _events[last] = (previous.ProjectPath, _events[last].Event with { Event = "gap", Summary = null });
+                _events.RemoveAll(item => item.Event.Pid == previous.ProcessId && item.Event.Summary != null);
+            }
             Append(previous, "closed");
         }
 
@@ -53,6 +60,8 @@ public sealed class RelayEventStream
                 continue;
             // Entries are newest first. Replay any unseen burst in receipt order.
             var unseen = (int)Math.Min(log.Entries.Count, log.TotalReceived - current.Sequence);
+            if (log.TotalReceived - current.Sequence > unseen)
+                Append(editor, "gap");
             for (var i = unseen - 1; i >= 0; i--)
                 Append(editor, "activity", summary: log.Entries[i].Summary);
             current.Sequence = log.TotalReceived;
@@ -72,6 +81,19 @@ public sealed class RelayEventStream
             (path == null || string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)))
             .Select(item => item.Event).ToArray();
 
+    public bool HasReset(long since, string? epoch) =>
+        since > Cursor || (epoch != null && epoch != Epoch);
+
+    /// <summary>Traffic from another project should not invalidate a live editor's cursor.</summary>
+    public long GapThrough(string? path)
+    {
+        if (path != null)
+            foreach (var (editor, tracked) in _tracked)
+                if (string.Equals(editor.ProjectPath, path, StringComparison.OrdinalIgnoreCase))
+                    return tracked.EvictedThrough;
+        return EvictedThrough;
+    }
+
     private void Append(EditorInstance editor, string kind, string? state = null,
         string? summary = null, bool? ready = null)
     {
@@ -80,6 +102,9 @@ public sealed class RelayEventStream
         if (_events.Count > CoplayActivityLog.Capacity)
         {
             EvictedThrough = _events[0].Event.Id;
+            foreach (var (source, tracked) in _tracked)
+                if (string.Equals(source.ProjectPath, _events[0].Path, StringComparison.OrdinalIgnoreCase))
+                    tracked.EvictedThrough = EvictedThrough;
             _events.RemoveAt(0);
         }
         _notification?.TrySetResult();

@@ -34,11 +34,13 @@ public partial class MainViewModel
             object Page(EditorInstance editor)
             {
                 var log = _activityLogs.GetValueOrDefault(editor);
+                var total = log?.TotalReceived ?? 0;
+                var (gap, reset) = CoplayActivityLog.CheckCursor(query.Since, total);
                 return new
                 {
                     editor = Describe(editor),
                     listening = log != null,
-                    total = log?.TotalReceived ?? 0,
+                    total, gap, reset,
                     entries = log?.Query(query.Since ?? 0, query.Last, query.Changes, query.Errors) ?? []
                 };
             }
@@ -52,7 +54,7 @@ public partial class MainViewModel
         var path = query.Target == "--all" ? null : query.Poll
             ? query.Target : EditorTarget.Resolve(EditorInstances, query.Target).ProjectPath;
         var events = new List<object>();
-        if (query.Since is not long since || since > _eventStream.Cursor)
+        if (query.Since is not long since || _eventStream.HasReset(since, query.Epoch))
         {
             var editors = EditorInstances
                 .Where(e => path == null || e.ProjectPath.Equals(path, StringComparison.OrdinalIgnoreCase))
@@ -67,28 +69,27 @@ public partial class MainViewModel
         else
         {
             // Always read the bounded history before waiting, including changes received
-            // between consecutive pipe requests. No timer or Unity RPC per watcher.
+            // between consecutive pipe requests. Watch never issues a Unity RPC.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             while (true)
             {
-                if (since < _eventStream.EvictedThrough)
-                    events.Add(new { id = _eventStream.EvictedThrough, @event = "gap" });
+                var through = _eventStream.GapThrough(path);
+                if (since < through)
+                    events.Add(new { id = through, @event = "gap" });
                 events.AddRange(_eventStream.Read(since, path));
-                if (events.Count != 0 || !query.Poll) break;
+                if (events.Count != 0 || !query.Poll || timeout.IsCancellationRequested) break;
                 since = _eventStream.Cursor;
                 try { await _eventStream.Changed.WaitAsync(timeout.Token); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 {
-                    // Include anything that arrived while this continuation was being scheduled.
-                    events.AddRange(_eventStream.Read(since, path));
-                    break;
+                    // Drain one last time through the same gap check before advancing the cursor.
                 }
             }
         }
         return new HubResult(true, JsonSerializer.SerializeToElement(new
         {
-            target = path ?? "--all", cursor = _eventStream.Cursor, events
+            target = path ?? "--all", cursor = _eventStream.Cursor, epoch = _eventStream.Epoch, events
         }, RelayWatch.Json));
     }
 }
