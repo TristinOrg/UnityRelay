@@ -17,11 +17,14 @@ CLI 默认返回精简 JSON。用 `--fields` 选择字段，`--max-chars` 限制
 ```powershell
 .\unity-relay.cmd list
 .\unity-relay.cmd context --all --fields scene,ready
-.\unity-relay.cmd tools MyGame --schema manage_scene
+.\unity-relay.cmd tools MyGame --search scene
+.\unity-relay.cmd tools MyGame --params manage_scene
 '{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --wait --fields path,isDirty
 .\unity-relay.cmd request --last 3
 .\unity-relay.cmd watch --all --once
 ```
+
+用 `--search` 搜索工具名，`--params` 查看参数简表，需要完整定义时再用 `--schema`。如果可能需要补看结果，调用时加 `--keep-result`，两分钟内可用 `request 请求ID --result` 读取。结果仅存在内存中。
 
 [AI Agent Guide](MCP_AGENT_GUIDE.md)
 

@@ -23,16 +23,17 @@ From a project subdirectory, omit the target to resolve the nearest open editor.
 
 ```powershell
 unity-relay.cmd context --fields scene,ready
-unity-relay.cmd tools --schema manage_scene
+unity-relay.cmd tools --search scene
+unity-relay.cmd tools --params manage_scene
 '{"action":"get_active"}' | unity-relay.cmd call manage_scene --args - --wait --timeout 45 --fields path,isDirty
 unity-relay.cmd activity --since 12 --changes
 ```
 
 - `context [target|--all]` reads Coplay's editor state and the last two activity summaries. Use `--last 0` to skip history. `--scene` or requesting `unsaved` reads the active scene with one extra tool call when ready. A missing flag means unknown. Check `ready` even when the snapshot succeeded.
-- `tools [target]` lists names. Fetch only the schema you need with `--schema NAME`. Native MCP clients still receive original Coplay schemas and responses.
+- `tools [target]` lists names. Narrow the list with `--search TEXT` (case-insensitive substring). Use `--params NAME` for an argument index with required fields, types, top-level enums and safety hints. Use `--schema NAME` for examples, nested fields and exact constraints. Native MCP clients still receive original Coplay schemas and responses.
 - `--compact` is the CLI default. It removes duplicate content, abbreviates editor lists, and replaces encoded images, audio and blobs with size markers. `--fields editors.project,editors.state` selects fields under data, including array members. Identity and errors are retained. Use `--raw` for the full response, including media. Do not repeat writes to retrieve omitted details.
 - `--max-chars 2048` or the environment variable `UNITY_RELAY_MAX_CHARS` limits compact JSON length (minimum 128 characters). A shortened response carries `truncated:true`. This is a character budget, not a tokenizer. `--raw` ignores the environment budget and cannot be combined with explicit limits or fields. Watch has its own stream format.
-- `doctor [target]` checks all editors by default. `wait [target]` waits up to 30 seconds. Add `--wait` to `tools` or `call` to wait for registration and readiness before dispatch. `--timeout` covers the whole command on the server (1–360 seconds, 300 by default for tools and call). A closed editor is never silently retargeted.
+- `doctor [target]` checks all editors by default. `wait [target]` waits up to 30 seconds. Use `wait --all --timeout 60` after startup to wait for all detected editors concurrently under a shared deadline. It reports each editor and leaves disconnected projects alone. Add `--wait` to `tools` or `call` to wait for registration and readiness before dispatch. `--timeout` covers the whole command on the server (1–360 seconds, 300 by default for tools and call). A closed editor is never silently retargeted.
 - The default is a fresh CLI session. To reuse a session, supply a unique `--session KEY` per AI working session or set `UNITY_RELAY_SESSION`. Up to 16 idle sessions are kept for 60 seconds, separated by editor and scope. Concurrent invocations do not share an in-flight session. Coordinate concurrent edits yourself.
 
 ## Request receipts
@@ -43,11 +44,24 @@ Use `call [target] TOOL --id UNIQUE_KEY --args -` with a JSON object on stdin. C
 
 A missing receipt or `Unknown` outcome cannot establish whether a write ran. Inspect the target before considering another write. Relay never resends a dispatched tool. Relay evicts confirmed outcomes before uncertain ones. Deduplication ends at eviction or restart.
 
-The HTTP proxy also observes single uncompressed JSON-RPC `tools/call` requests up to 128 KiB and returns `X-UnityRelay-Request-Id` for tracked requests. Large, encoded or incomplete responses may yield `Unknown`. Native calls get unique receipts, not CLI duplicate protection.
+The HTTP proxy also observes single uncompressed JSON-RPC `tools/call` requests up to 128 KiB and returns `X-UnityRelay-Request-Id` for tracked requests. The response limit applies per SSE event. Large, encoded or incomplete results may yield `Unknown`. Native calls get unique receipts. Duplicate protection applies only to CLI calls.
+
+### Inspect more fields without repeating a call
+
+Add `--keep-result` only when you may need another view of the same successful response. Check for `retained:true`. The separate in-memory cache holds at most eight results for two minutes each, up to 1 MiB per serialized result. Restart, eviction or expiry makes a result unavailable. It may include sensitive fields and media omitted from compact output. No results are written to disk.
+
+```powershell
+$reply = '{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --keep-result --fields path | ConvertFrom-Json
+if ($reply.retained) {
+    .\unity-relay.cmd request $reply.requestId --result --fields isDirty
+}
+```
+
+`request ID --result --raw` retrieves the full cached tool result. Reading a cached result does not invoke Unity or extend the retention time. A failed lookup with `status:"Succeeded"` means the original tool succeeded and the cached response is unavailable.
 
 ## Activity and watch
 
-`activity [target|--all]` returns the latest five summaries per editor by default. Use `--last 1..60`, `--since N`, `--changes` or `--errors`. The activity sequence is per editor. Only completed Coplay tools count. History survives a disconnect but ends with the editor or Relay process.
+`activity [target|--all]` returns the latest five summaries per editor by default. Use `--last 1..60`, `--since N`, `--changes` or `--errors`. The activity sequence is per editor. Only completed Coplay tools count. History survives a disconnect but ends with the editor or Relay process. A `gap` value marks the last evicted sequence. If `reset:true` appears, take a fresh snapshot. After restarting an editor or Relay, discard saved numeric cursors even if the new count has already caught up.
 
 `watch [target|--all] --json` emits a snapshot followed by connection changes, activity and observed readiness changes. Readiness comes from state queries such as context, doctor and wait. Watch does not issue extra Unity calls. Use `--once` for one page, or `--since N` to resume by **global watch event ID**. A gap or reset means the old cursor is no longer usable. Take a new snapshot after a Relay restart.
 

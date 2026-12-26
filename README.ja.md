@@ -17,11 +17,14 @@ CLI は既定で簡潔な JSON を返します。`--fields` で項目を選択�
 ```powershell
 .\unity-relay.cmd list
 .\unity-relay.cmd context --all --fields scene,ready
-.\unity-relay.cmd tools MyGame --schema manage_scene
+.\unity-relay.cmd tools MyGame --search scene
+.\unity-relay.cmd tools MyGame --params manage_scene
 '{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --wait --fields path,isDirty
 .\unity-relay.cmd request --last 3
 .\unity-relay.cmd watch --all --once
 ```
+
+`--search` でツール名を検索し、`--params` で引数の一覧、`--schema` で完全な定義を確認できます。`call --keep-result` を指定すると、2 分以内に `request ID --result` でメモリ上の結果を再取得できます。
 
 [AI Agent Guide](MCP_AGENT_GUIDE.md)
 
