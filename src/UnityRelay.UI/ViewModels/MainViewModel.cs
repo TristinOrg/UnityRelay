@@ -279,8 +279,6 @@ public partial class MainViewModel : ObservableObject
             return new { _preferences.AutoConnect, _preferences.AutoInstall };
         }
         await _startup;
-        while (IsScanning)
-            await Task.Delay(50, _cts.Token);
         await ScanEditorsAsync();
         _cts.Token.ThrowIfCancellationRequested();
 
@@ -349,7 +347,12 @@ public partial class MainViewModel : ObservableObject
         version = editor.Version, state = editor.State.ToString(), error = editor.ErrorMessage
     };
 
-    private async Task ScanEditorsAsync()
+    private Task _scan = Task.CompletedTask;
+
+    // Concurrent control requests join the same live scan on the dispatcher.
+    private Task ScanEditorsAsync() => _scan.IsCompleted ? _scan = ScanOnceAsync() : _scan;
+
+    private async Task ScanOnceAsync()
     {
         if (IsScanning || _shutdownStarted != 0)
             return;
@@ -364,7 +367,9 @@ public partial class MainViewModel : ObservableObject
             foreach (var previous in EditorInstances.ToArray())
             {
                 if (!IsChanging(previous) &&
-                    !detected.Any(item => item.ProcessId == previous.ProcessId && item.ProjectPath == previous.ProjectPath))
+                    !detected.Any(item => item.ProcessId == previous.ProcessId && item.ProjectPath == previous.ProjectPath &&
+                        (item.StartTimeUtcTicks == null || previous.StartTimeUtcTicks == null ||
+                         item.StartTimeUtcTicks == previous.StartTimeUtcTicks)))
                 {
                     _sessions.Release(previous);
                     EditorInstances.Remove(previous);
@@ -460,8 +465,7 @@ public partial class MainViewModel : ObservableObject
         await _startup;
         await _monitor;
         await _restart;
-        if (ScanEditorsCommand.ExecutionTask is { } scan)
-            await scan;
+        await _scan;
         await _sessions.DrainAsync();
         try { await Task.WhenAll(_packageOperations.Values.ToArray()); }
         catch (Exception ex) { AppendLog($"[Package] {ex.Message}"); }

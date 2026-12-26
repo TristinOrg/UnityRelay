@@ -11,38 +11,45 @@ namespace UnityRelay.Unity;
 /// </summary>
 public sealed class UnityProcessDetector
 {
+    // Cache immutable launch metadata only. Connection state is owned by the UI.
+    private readonly Dictionary<int, (long? Start, string? Path, string Version)> _metadata = [];
+
     public Task<IReadOnlyList<EditorInstance>> DetectAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_metadata) return Task.FromResult(Detect(cancellationToken));
+    }
+
+    private IReadOnlyList<EditorInstance> Detect(CancellationToken cancellationToken)
     {
         List<EditorInstance> result     = new();
         var                  processes = Process.GetProcessesByName("Unity");
         var                  seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var process in processes)
+        try
         {
-            try
+            var pids = processes.Select(p => p.Id).ToHashSet();
+            foreach (var stale in _metadata.Keys.Where(id => !pids.Contains(id)).ToArray())
+                _metadata.Remove(stale);
+            foreach (var process in processes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var instance = ParseProcess(process);
-                // Only include main editor processes with a real -projectPath,
-                // deduplicate by project path.
-                if (instance != null && seenPaths.Add(instance.ProjectPath))
-                    result.Add(instance);
+                try
+                {
+                    long? start;
+                    try { start = process.StartTime.ToUniversalTime().Ticks; }
+                    catch (System.ComponentModel.Win32Exception) { start = null; }
+                    var instance = Inspect(process.Id, start, () => GetCommandLine(process.Id), () => VersionOf(process));
+                    if (instance != null && seenPaths.Add(instance.ProjectPath))
+                        result.Add(instance);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                    or IOException or ArgumentException or UnauthorizedAccessException)
+                {
+                    // The process may have exited during inspection.
+                }
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                // Process may have exited — skip
-            }
-            finally
-            {
-                process.Dispose();
-            }
+            return result;
         }
-
-        return Task.FromResult<IReadOnlyList<EditorInstance>>(result);
+        finally { foreach (var process in processes) process.Dispose(); }
     }
 
     public async Task StartWatchAsync(
@@ -85,49 +92,39 @@ public sealed class UnityProcessDetector
         }
     }
 
-    /// <summary>
-    /// Parse a Unity process to extract project path, version, etc.
-    /// Returns null for child processes (AssetImportWorker, ShaderCompiler, etc.).
-    /// </summary>
-    private static EditorInstance? ParseProcess(Process process)
+    private static string VersionOf(Process process)
     {
-        // 1. Get executable path and version from the main module
-        string? exePath = null;
-        string? version = "Unknown";
-
         try
         {
-            exePath = process.MainModule?.FileName;
+            var exePath = process.MainModule?.FileName;
             if (!string.IsNullOrEmpty(exePath))
             {
                 var fileVersion = FileVersionInfo.GetVersionInfo(exePath);
-                version = fileVersion.ProductVersion ?? fileVersion.FileVersion ?? "Unknown";
+                return fileVersion.ProductVersion ?? fileVersion.FileVersion ?? "Unknown";
             }
         }
-        catch
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { }
+        return "Unknown";
+    }
+
+    internal EditorInstance? Inspect(int pid, long? started, Func<string?> readCommandLine, Func<string> readVersion)
+    {
+        if (!_metadata.TryGetValue(pid, out var item) || started == null || item.Start != started)
         {
-            // No permission to access main module — skip
+            _metadata.Remove(pid);
+            var commandLine = readCommandLine();
+            // A failed WMI lookup may recover on the very next scan.
+            if (string.IsNullOrEmpty(commandLine)) return null;
+            var worker = Regex.IsMatch(commandLine,
+                @"(?:^|\s)-(?:batchmode(?:\s|$)|name\s+[""']?(?:AssetImportWorker|ShaderCompiler))",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var path = worker ? null : ExtractProjectPathArgument(commandLine);
+            item = (started, path, path == null ? "Unknown" : readVersion());
+            if (started != null) _metadata[pid] = item;
         }
 
-        // 2. Read command line via WMI (System.Management — not wmic.exe which is deprecated)
-        var commandLine = GetCommandLine(process.Id);
-        if (string.IsNullOrEmpty(commandLine))
-            return null;
-
-        // 3. Filter out child processes:
-        //    - AssetImportWorker: has -batchMode and -name "AssetImportWorker*"
-        //    - ShaderCompiler: similar pattern
-        if (commandLine.Contains("-batchMode", StringComparison.OrdinalIgnoreCase)
-            || commandLine.Contains("AssetImportWorker", StringComparison.OrdinalIgnoreCase)
-            || commandLine.Contains("ShaderCompiler", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        // 4. Extract -projectPath from command line
-        var projectPath = ExtractProjectPathArgument(commandLine);
-        if (string.IsNullOrEmpty(projectPath))
-            return null;
-
-        if (!Directory.Exists(projectPath))
+        var projectPath = item.Path;
+        if (projectPath == null || !Directory.Exists(projectPath))
             return null;
 
         // Normalize path separators
@@ -137,10 +134,11 @@ public sealed class UnityProcessDetector
 
         return new EditorInstance
         {
-            ProcessId      = process.Id,
+            ProcessId      = pid,
+            StartTimeUtcTicks = started,
             ProjectName    = projectName,
             ProjectPath    = projectPath,
-            Version        = version,
+            Version        = item.Version,
             State          = EditorState.Available
         };
     }

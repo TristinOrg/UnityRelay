@@ -23,6 +23,8 @@ public class EditorInstance : INotifyPropertyChanged
     /// </summary>
     public required int ProcessId { get; init; }
 
+    public long? StartTimeUtcTicks { get; init; }
+
     /// <summary>
     /// Project display name.
     /// </summary>

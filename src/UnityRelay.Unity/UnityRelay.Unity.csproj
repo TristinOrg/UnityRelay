@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\UnityRelay.Core\UnityRelay.Core.csproj" />
+    <InternalsVisibleTo Include="UnityRelay.Unity.Tests" />
   </ItemGroup>
 
   <ItemGroup>

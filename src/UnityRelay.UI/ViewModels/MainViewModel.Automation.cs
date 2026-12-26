@@ -52,7 +52,6 @@ public partial class MainViewModel
             try { editor = EditorTarget.Resolve(EditorInstances, op.Target); }
             catch (InvalidOperationException)
             {
-                while (IsScanning) await Task.Delay(50, token);
                 await ScanEditorsAsync().WaitAsync(token);
                 editor = EditorTarget.Resolve(EditorInstances, op.Target);
             }
