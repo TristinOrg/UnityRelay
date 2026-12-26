@@ -23,27 +23,76 @@ public static class RelayOutput
 
     public static bool Failed(JsonNode result)
     {
-        if (result is not JsonObject response) return false;
-        if (response["isError"]?.GetValueKind() == JsonValueKind.True) return true;
-        var payload = response["structuredContent"] ?? (response["content"] is JsonArray { Count: 1 } items
-            ? Decode(items[0]) : null);
-        return payload is JsonObject body && (body["success"]?.GetValueKind() == JsonValueKind.False
-            || string.Equals(body["status"]?.ToString(), "error", StringComparison.OrdinalIgnoreCase));
+        // The request is already on the wire. Let the request journal classify an
+        // unrecognizable reply as Unknown instead of inferring a successful write.
+        if (result is not JsonObject response ||
+            response["isError"]?.GetValueKind() is not (null or JsonValueKind.True or JsonValueKind.False) ||
+            response["structuredContent"] is not (null or JsonObject) ||
+            response["content"] is not (null or JsonArray) ||
+            (response["isError"] ?? response["content"] ?? response["structuredContent"]) == null)
+            throw new InvalidOperationException("Unrecognized MCP tool result.");
+
+        var failed = response["isError"]?.GetValueKind() == JsonValueKind.True || IsFailure(response["structuredContent"]);
+        if (response["content"] is JsonArray parts)
+        {
+            foreach (var part in parts)
+            {
+                if (part is not JsonObject block || block["type"]?.GetValueKind() != JsonValueKind.String ||
+                    (block["type"]!.GetValue<string>() == "text" && block["text"]?.GetValueKind() != JsonValueKind.String))
+                    throw new InvalidOperationException("Invalid MCP content block.");
+                if (response["structuredContent"] == null && block["type"]!.GetValue<string>() == "text")
+                    failed |= IsFailure(Decode(block));
+            }
+        }
+        return failed;
     }
+
+    private static bool IsFailure(JsonNode? node) => node is JsonObject body &&
+        (body["success"]?.GetValueKind() == JsonValueKind.False ||
+         string.Equals(body["status"]?.ToString(), "error", StringComparison.OrdinalIgnoreCase));
 
     public static string Render(JsonNode envelope, bool raw = false, string? fields = null, int? maxChars = null)
     {
         Validate(raw, fields, maxChars);
         if (raw) return envelope.ToJsonString(Json);
 
-        var output = envelope.DeepClone().AsObject();
-        if (output["data"] is JsonObject wrapper && wrapper["result"] is JsonObject result &&
-            (result.ContainsKey("structuredContent") || result.ContainsKey("content") || result.ContainsKey("tools")))
+        try { return Format(Compact(envelope, fields), maxChars); }
+        catch (Exception ex) when ((ex is JsonException or ArgumentException or InvalidOperationException) &&
+                                   envelope["data"] is JsonObject receipt && receipt["requestId"] != null)
         {
+            // JsonNode materializes keys lazily. Even valid text can contain duplicate
+            // object keys that throw when projected. Never lose the receipt in that case.
+            var status = receipt["status"]?.ToString() ?? "Unknown";
+            var succeeded = status == "Succeeded";
+            return Format(new JsonObject
+            {
+                ["ok"] = succeeded, ["status"] = status,
+                ["requestId"] = receipt["requestId"]!.DeepClone(),
+                ["instance"] = receipt["instance"]?.DeepClone(),
+                [succeeded ? "warning" : "error"] = "Result unavailable. Check the receipt before retrying."
+            }, maxChars);
+        }
+    }
+
+    private static string Format(JsonObject output, int? maxChars)
+    {
+        var text = output.ToJsonString(Json);
+        return maxChars is int limit && text.Length > limit ? Truncate(output, limit) : text;
+    }
+
+    private static JsonObject Compact(JsonNode envelope, string? fields)
+    {
+        var output = envelope.DeepClone().AsObject();
+        if (output["data"] is JsonObject wrapper && wrapper.TryGetPropertyValue("result", out var reply) &&
+            (wrapper["requestId"] != null || reply is JsonObject mcp &&
+                (mcp.ContainsKey("structuredContent") || mcp.ContainsKey("content") || mcp.ContainsKey("tools"))))
+        {
+            if (reply is not JsonObject result)
+                throw new InvalidOperationException("Missing MCP tool result.");
             wrapper.Remove("result");
             foreach (var (key, value) in wrapper)
                 if (value != null && !output.ContainsKey(key)) output[key] = value.DeepClone();
-            if (Failed(result)) output["ok"] = false;
+            if (result["tools"] is not JsonArray && Failed(result)) output["ok"] = false;
             output["data"] = Unwrap(result, output);
             if (fields != null && output["ok"]?.GetValueKind() == JsonValueKind.True && output["data"] != null)
                 output.Remove("message");
@@ -61,13 +110,11 @@ public static class RelayOutput
             Summarize(output["data"]);
         }
 
-        // Omit media before projection, while the type discriminator is still present.
         CompactTree(output);
         // Never project away failure diagnostics, including partial outcomes of a batch.
         if (fields != null && output["ok"]?.GetValueKind() == JsonValueKind.True)
             Project(output["data"], Selection(fields));
-        var text = output.ToJsonString(Json);
-        return maxChars is int limit && text.Length > limit ? Truncate(output, limit) : text;
+        return output;
     }
 
     // Only shrink Relay's own lists and reports. Never strip paths from tool payloads.
@@ -126,33 +173,51 @@ public static class RelayOutput
         if (result["content"] is JsonArray content)
         {
             var extra = new JsonArray();
+            var notes = content.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var item in content)
             {
+                // Only MCP content blocks carry encoded media. A tool's own JSON
+                // may legitimately contain type=image and a non-binary data field.
+                if (item is JsonObject block)
+                {
+                    if (block["type"]?.ToString() is "image" or "audio") OmitBinary(block, "data");
+                    if (block["type"]?.ToString() == "resource" && block["resource"] is JsonObject resource)
+                        OmitBinary(resource, "blob");
+                    if (notes != null && block["type"]?.ToString() == "text" && !notes.Add(block["text"]!.GetValue<string>()))
+                        continue;
+                }
                 var decoded = Decode(item);
                 if (payload == null && content.Count == 1) payload = decoded;
-                else if (!JsonNode.DeepEquals(decoded, payload)) extra.Add(decoded?.DeepClone());
+                else if (!Repeats(decoded, payload)) extra.Add(decoded?.DeepClone());
             }
             if (payload == null) return extra;
             if (extra.Count > 0) output["content"] = extra;
         }
 
-        if (payload is not JsonObject body || !body.ContainsKey("success"))
+        if (payload is not JsonObject body || body["success"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)
+            || body.ContainsKey("requestId") || body.ContainsKey("instance"))
             return payload?.DeepClone();
         if (body["success"]?.GetValueKind() == JsonValueKind.False && body["error"] != null)
-            output["error"] = body["error"]!.DeepClone();
+        {
+            if (output["status"]?.ToString() == "Unknown" && output["error"] != null)
+                output["toolError"] = body["error"]!.DeepClone();
+            else output["error"] = body["error"]!.DeepClone();
+        }
         foreach (var (key, value) in body)
             if (value != null && key is not ("success" or "data") && output[key] == null)
                 output[key] = value.DeepClone();
         return body["data"]?.DeepClone();
     }
 
+    private static bool Repeats(JsonNode? value, JsonNode? payload) =>
+        JsonNode.DeepEquals(value, payload) || payload is JsonObject body &&
+        (JsonNode.DeepEquals(value, body["data"]) || JsonNode.DeepEquals(value, body["message"]) ||
+         JsonNode.DeepEquals(value, body["error"]));
+
     private static void CompactTree(JsonNode? node)
     {
         if (node is JsonObject obj)
         {
-            // Inline image/audio and embedded resources can dwarf all other tool fields.
-            if (obj["type"] is JsonValue type && type.ToString() is "image" or "audio") OmitBinary(obj, "data");
-            if (obj.ContainsKey("uri") || obj.ContainsKey("mimeType")) OmitBinary(obj, "blob");
             List<string>? omitted = null;
             foreach (var (key, child) in obj)
             {
@@ -201,12 +266,16 @@ public static class RelayOutput
             foreach (var item in items) Project(item, fields);
             return;
         }
-        if (node is not JsonObject obj) return;
+        if (node is not JsonObject obj || IsFailure(obj) || obj["failed"]?.GetValueKind() == JsonValueKind.True)
+            return;
         foreach (var key in obj.Select(pair => pair.Key).ToArray())
         {
             if (fields[key] is JsonObject nested) Project(obj[key], nested);
+            else if (key == "editor" && !fields.ContainsKey(key) && obj[key] is JsonObject editor &&
+                     editor["pid"] != null && editor["project"] != null)
+                obj[key] = new JsonObject { ["pid"] = editor["pid"]!.DeepClone(), ["project"] = editor["project"]!.DeepClone() };
             else if (!fields.ContainsKey(key) && key is not ("project" or "instance" or "pid" or "requestId"
-                      or "id" or "status" or "error" or "errors" or "issue" or "success"))
+                      or "id" or "status" or "error" or "errors" or "issue" or "success" or "gap" or "reset"))
                 obj.Remove(key);
         }
     }
@@ -216,7 +285,7 @@ public static class RelayOutput
     {
         var small = new JsonObject { ["ok"] = output["ok"]?.DeepClone(), ["truncated"] = true };
         var data = output["data"] as JsonObject;
-        foreach (var key in new[] { "requestId", "status", "instance", "project", "pid", "error" })
+        foreach (var key in new[] { "requestId", "status", "sent", "instance", "project", "pid", "error" })
         {
             if ((output[key] ?? data?[key]) is not JsonValue value) continue;
             small[key] = value.DeepClone();

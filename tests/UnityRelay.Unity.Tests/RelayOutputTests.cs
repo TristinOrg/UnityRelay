@@ -201,4 +201,110 @@ public class RelayOutputTests
     {
         Assert.Throws<ArgumentException>(() => RelayOutput.Validate(raw, fields, limit));
     }
+
+    [Fact]
+    public void ProjectionKeepsFailedActivityDetailsAndEditorIdentity()
+    {
+        var input = Envelope(JsonNode.Parse("""
+            {"editor":{"project":"Game","pid":7,"path":"D:/Game"},"listening":true,"entries":[
+                {"failed":false,"summary":"Read","details":"omit"},
+                {"failed":true,"summary":"Save","details":"File is locked"}]}
+            """)!);
+        var data = JsonNode.Parse(RelayOutput.Render(input, fields: "entries.summary"))!["data"]!;
+        Assert.Equal("Game", data["editor"]!["project"]!.GetValue<string>());
+        Assert.Null(data["entries"]![0]!["details"]);
+        Assert.Equal("File is locked", data["entries"]![1]!["details"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void SuccessfulBatchStillKeepsFailureContext()
+    {
+        var call = Call(JsonNode.Parse("""
+            {"structuredContent":{"success":true,"data":{"results":[
+                {"success":true,"name":"A","details":"omit"},
+                {"success":false,"name":"B","message":"Missing target","hint":"Check the path"}]}}}
+            """)!.AsObject());
+        var rows = JsonNode.Parse(RelayOutput.Render(call, fields: "results.name"))!["data"]!["results"]!;
+        Assert.Null(rows[0]!["details"]);
+        Assert.Equal("Missing target", rows[1]!["message"]!.GetValue<string>());
+        Assert.Equal("Check the path", rows[1]!["hint"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void StructuredBusinessFieldsAreNotMediaOrRelayMetadata()
+    {
+        var result = JsonNode.Parse("""
+            {"structuredContent":{"success":3,"instance":"Panel","requestId":"asset","widgets":[
+                {"type":"image","data":"Assets/Panel.png"},{"uri":"local","blob":"identifier"}]}}
+            """)!.AsObject();
+        var compact = JsonNode.Parse(RelayOutput.Render(Call(result)))!;
+        Assert.Equal("Game@abc", compact["instance"]!.GetValue<string>());
+        Assert.Equal("42", compact["requestId"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(result["structuredContent"], compact["data"]));
+    }
+
+    [Fact]
+    public void DistinctTextNotesSurviveButDuplicatedMessagesAndDataAreOmitted()
+    {
+        var result = new JsonObject
+        {
+            ["structuredContent"] = JsonNode.Parse("""{"success":true,"message":"Done","data":{"count":2}}"""),
+            ["content"] = new JsonArray(Text("Done"), Text("""{"count":2}"""), Text("Note"), Text("Note"))
+        };
+        var output = JsonNode.Parse(RelayOutput.Render(Call(result)))!;
+        Assert.Equal("Note", Assert.Single(output["content"]!.AsArray())!.GetValue<string>());
+        Assert.Equal("Done", output["message"]!.GetValue<string>());
+        Assert.Equal(2, output["data"]!["count"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void DiagnosticTextDoesNotMaskAnotherBlocksFailure()
+    {
+        var result = new JsonObject
+        {
+            ["content"] = new JsonArray(Text("Editor log"), Text("""{"success":false,"error":"Missing asset"}"""))
+        };
+        Assert.True(RelayOutput.Failed(result));
+        Assert.Contains("Missing asset", RelayOutput.Render(Call(result), fields: "name"));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"isError":"false"}""")]
+    [InlineData("""{"content":"saved"}""")]
+    [InlineData("""{"content":[{"type":"text","text":2}]}""")]
+    public void MalformedToolOutcomesDoNotConfirmWritesOrLoseReceipts(string json)
+    {
+        var tool = JsonNode.Parse(json)!.AsObject();
+        Assert.Throws<InvalidOperationException>(() => RelayOutput.Failed(tool));
+        var output = JsonNode.Parse(RelayOutput.Render(Call(tool), fields: "name"))!;
+        Assert.False(output["ok"]!.GetValue<bool>());
+        Assert.Equal("Unknown", output["status"]!.GetValue<string>());
+        Assert.Equal("Game@abc", output["instance"]!.GetValue<string>());
+        Assert.Equal("42", output["requestId"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void InconsistentTextJsonCannotEraseAConfirmedReceipt()
+    {
+        var call = Call(new JsonObject { ["content"] = new JsonArray(Text("""{"nested":{"x":1,"x":2}}""")) });
+        call["data"]!["status"] = "Succeeded";
+        var output = JsonNode.Parse(RelayOutput.Render(call))!;
+        Assert.Equal("42", output["requestId"]!.GetValue<string>());
+        Assert.Equal("Succeeded", output["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void UnknownStatusKeepsBothRetryWarningAndCoplayDiagnosis()
+    {
+        var input = Call(JsonNode.Parse("""
+            {"structuredContent":{"success":false,"error":"connection lost","data":null}}
+            """)!.AsObject());
+        input["ok"] = false;
+        input["error"] = "Verify before retrying.";
+        input["data"]!["status"] = "Unknown";
+        var output = JsonNode.Parse(RelayOutput.Render(input, fields: "name"))!;
+        Assert.Equal("Verify before retrying.", output["error"]!.GetValue<string>());
+        Assert.Equal("connection lost", output["toolError"]!.GetValue<string>());
+    }
 }
