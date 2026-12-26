@@ -80,6 +80,20 @@ public class RelayOutputTests
     }
 
     [Fact]
+    public void CompactDirectoryKeepsIdentitiesAndLetsCallersSelectPaths()
+    {
+        var list = Envelope(JsonNode.Parse("""
+            {"service":"ok","editors":[{"pid":10,"project":"Demo","path":"D:/Games/Demo","version":"2022","state":"Connected"}]}
+            """)!);
+        var text = RelayOutput.Render(list);
+        Assert.DoesNotContain("D:/Games/Demo", text);
+        Assert.Contains("Demo", text);
+        Assert.Contains("Connected", text);
+        Assert.Contains("D:/Games/Demo", RelayOutput.Render(list, fields: "editors.path"));
+        Assert.Contains("D:/Games/Demo", RelayOutput.Render(list, raw: true));
+    }
+
+    [Fact]
     public void ToolsKeepNamesAndPaginationWithoutRepeatingSchemas()
     {
         var tools = JsonNode.Parse("""{"tools":[{"name":"scene","inputSchema":{"type":"object"}}],"nextCursor":"next"}""")!;

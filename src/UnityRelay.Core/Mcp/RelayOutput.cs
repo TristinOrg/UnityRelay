@@ -50,9 +50,7 @@ public static class RelayOutput
         }
         else if (fields == null)
         {
-            if (output["data"] is JsonArray rows)
-                foreach (var row in rows) SummarizeActivity(row);
-            else SummarizeActivity(output["data"]);
+            Summarize(output["data"]);
         }
 
         // Omit media before projection, while the type discriminator is still present.
@@ -64,14 +62,34 @@ public static class RelayOutput
         return maxChars is int limit && text.Length > limit ? Truncate(output, limit) : text;
     }
 
-    private static void SummarizeActivity(JsonNode? row)
+    // Only shrink Relay's own lists and reports. Never strip paths from tool payloads.
+    private static void Summarize(JsonNode? row)
     {
-        if (row is not JsonObject record || record["entries"] is not JsonArray entries || !record.ContainsKey("listening"))
-            return;
+        if (row is JsonArray rows)
+            foreach (var item in rows) Summarize(item);
+        if (row is not JsonObject record) return;
+        if (record["editors"] is JsonArray editors && record.ContainsKey("service"))
+            foreach (var editor in editors) BriefEditor(editor);
+        if (record["reports"] is JsonArray reports)
+            foreach (var report in reports) Summarize(report);
+        if (record["ready"]?.GetValueKind() == JsonValueKind.True && record["editor"] != null)
+        {
+            BriefEditor(record["editor"]);
+            record.Remove("advice");
+        }
+        if (record["entries"] is not JsonArray entries || !record.ContainsKey("listening")) return;
+        BriefEditor(record["editor"]);
         for (var i = 0; i < entries.Count; i++)
             if (entries[i] is JsonObject item && item["summary"] is JsonValue summary &&
                 item["failed"]?.GetValueKind() != JsonValueKind.True)
                 entries[i] = summary.DeepClone();
+    }
+
+    private static void BriefEditor(JsonNode? editor)
+    {
+        if (editor is not JsonObject item || item["pid"] == null || item["project"] == null) return;
+        item.Remove("path");
+        item.Remove("version");
     }
 
     private static JsonNode? Decode(JsonNode? item)

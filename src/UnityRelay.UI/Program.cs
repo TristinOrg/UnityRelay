@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Collections.Generic;
+using System.Linq;
 using UnityRelay.Core.Mcp;
 
 namespace UnityRelay.UI;
@@ -70,7 +71,14 @@ sealed class Program
                     }
                 }
                 if (raw && compact) throw new ArgumentException("Choose --raw or --compact.");
+                if (!raw && maxChars == null && Environment.GetEnvironmentVariable("UNITY_RELAY_MAX_CHARS") is { Length: > 0 } limit)
+                    maxChars = RelayCommands.Limit(limit, 128, int.MaxValue, "UNITY_RELAY_MAX_CHARS");
                 RelayOutput.Validate(raw, fields, maxChars);
+                if (command[0] == "context" && !command.Contains("--scene") &&
+                    fields?.Split(',', StringSplitOptions.TrimEntries).Contains("unsaved") == true)
+                    command.Add("--scene");
+                if (command[0] == "activity" && !raw && !command.Contains("--last") && !command.Contains("--since"))
+                    command.AddRange(["--last", "5"]);
                 var result = RelayCommands.RunAsync(command.ToArray()).GetAwaiter().GetResult();
                 var envelope = JsonSerializer.SerializeToNode(result, HubControl.Json)!;
                 Console.WriteLine(RelayOutput.Render(envelope, raw, fields, maxChars));
