@@ -43,22 +43,7 @@ public sealed class UnityPackageConnector
         {
             if (!OperatingSystem.IsWindows())
                 throw new PlatformNotSupportedException("Relay transport requires Windows.");
-            var path = instance.ProjectPath;
-            if (UnityManifestManager.HasBackup(path))
-                throw new InvalidOperationException("Resolve the legacy package backup before installing Coplay.");
-            var installed = await UnityManifestManager.UsesPackageAsync(path, _packageCache.ResidentPath, ct);
-            if (!installed && await UnityManifestManager.HasProjectCoplayAsync(path, ct))
-                throw new InvalidOperationException("Existing Coplay installation is not managed by UnityRelay.");
-
-            if (!installed || !File.Exists(Path.Combine(_packageCache.ResidentPath, "package.json")))
-            {
-                var package = await _packageCache.PrepareAsync(progress, ct);
-                if (!installed)
-                {
-                    progress?.Report((60, "Installing persistent Coplay package ..."));
-                    await UnityManifestManager.InjectDependenciesAsync(path, package, ct, requireAbsent: true);
-                }
-            }
+            await new ResidentPackage(_packageCache).ApplyAsync(instance.ProjectPath, "install", ct, progress);
             ct.ThrowIfCancellationRequested();
             if (!IsRequested(instance))
                 _requests.Add(instance, new EventWaitHandle(false, EventResetMode.ManualReset,

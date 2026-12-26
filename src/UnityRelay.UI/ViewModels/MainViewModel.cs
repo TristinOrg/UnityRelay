@@ -100,9 +100,8 @@ public partial class MainViewModel : ObservableObject
     private Task _restart = Task.CompletedTask;
     private DateTime _nextRestart;
     private bool _ready;
-    private static readonly string AutoFlag = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UnityRelay", "auto-connect");
-    private bool _auto = File.Exists(AutoFlag);
+    private readonly ConnectionPreferences _preferences = new();
+    private readonly ResidentPackage _resident;
     private readonly HashSet<EditorInstance> _paused = [];
 
     private Task ChangeConnectionAsync(EditorInstance editor, bool connect)
@@ -116,14 +115,10 @@ public partial class MainViewModel : ObservableObject
     {
         try
         {
-            // Never replace a project-owned Coplay installation during discovery.
-            if (await UnityManifestManager.HasProjectCoplayAsync(editor.ProjectPath, _cts.Token) &&
-                !await UnityManifestManager.UsesPackageAsync(editor.ProjectPath, _packageCache.ResidentPath, _cts.Token))
-            {
-                if (registered && editor.State == EditorState.Available) editor.State = EditorState.Connected;
-                return;
-            }
-            if (!_auto || _shutdownStarted != 0 || !EditorInstances.Contains(editor) ||
+            var package = await _resident.InspectAsync(editor.ProjectPath, _cts.Token);
+            if (package.State == "external" && registered && editor.State == EditorState.Available)
+                editor.State = EditorState.Connected;
+            if (!_preferences.ShouldConnect(package) || _shutdownStarted != 0 || !EditorInstances.Contains(editor) ||
                 _paused.Contains(editor) || editor.State != EditorState.Available || !CanConnectEditor(editor)) return;
             _ = ChangeConnectionAsync(editor, true);
         }
@@ -151,6 +146,7 @@ public partial class MainViewModel : ObservableObject
     {
         _detector     = new UnityProcessDetector();
         _packageCache = new CoplayPackageCache();
+        _resident = new ResidentPackage(_packageCache);
         _sessions = new EditorSessions(new UnityPackageConnector(_packageCache, new InjectionRecoveryStore()));
         _sessions.Changed += RefreshCommands;
         _coplayServer = new CoplayMcpServer(CoplayEndpoint, line => AppendLog($"[Coplay] {line}"));
@@ -258,7 +254,7 @@ public partial class MainViewModel : ObservableObject
 
     private bool CanConnectEditor(EditorInstance editor)
         => _shutdownStarted == 0 && _ready
-           && !_sessions.IsBusy(editor)
+           && !IsChanging(editor)
            && (editor.State == EditorState.Available
                || editor.State == EditorState.Error && !UnityManifestManager.HasBackup(editor.ProjectPath));
 
@@ -267,27 +263,20 @@ public partial class MainViewModel : ObservableObject
     private bool CanDisconnectEditor(EditorInstance editor)
         => _shutdownStarted == 0
            && editor is { State: EditorState.Connected or EditorState.WaitingForCoplay or EditorState.Error }
-           && !_sessions.IsBusy(editor)
+           && !IsChanging(editor)
            && _sessions.IsRequested(editor);
 
     public async Task<object> ControlAsync(string command, string? target)
     {
         if (_shutdownStarted != 0)
             throw new InvalidOperationException("Hub is shutting down.");
-        if (command == "auto")
+        if (command is "auto" or "auto-install")
         {
-            if (target == "on")
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(AutoFlag)!);
-                File.WriteAllText(AutoFlag, "");
-                _auto = true;
-            }
-            else if (target == "off")
-            {
-                File.Delete(AutoFlag);
-                _auto = false;
-            }
-            return new { autoConnect = _auto };
+            if (target is "on" or "off")
+                _preferences.Set(command == "auto-install", target == "on");
+            else if (target != "status")
+                throw new ArgumentException("Expected on, off, or status.");
+            return new { _preferences.AutoConnect, _preferences.AutoInstall };
         }
         await _startup;
         while (IsScanning)
@@ -296,7 +285,7 @@ public partial class MainViewModel : ObservableObject
         _cts.Token.ThrowIfCancellationRequested();
 
         if (command == "list")
-            return new { autoConnect = _auto, service = ServiceStatus, error = StartupError, endpoint = McpEndpoint, editors = EditorInstances.Select(Describe).ToArray() };
+            return new { _preferences.AutoConnect, _preferences.AutoInstall, service = ServiceStatus, error = StartupError, endpoint = McpEndpoint, editors = EditorInstances.Select(Describe).ToArray() };
 
         if (target == "--all" && command is "connect" or "disconnect")
         {
@@ -312,6 +301,8 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<object> ControlEditorAsync(string command, EditorInstance editor)
     {
+        if (command.StartsWith("package-", StringComparison.Ordinal))
+            return await PackageAsync(editor, command["package-".Length..]);
         if (command == "activity")
         {
             var entries = _activityLogs.TryGetValue(editor, out var log) ? log.Entries.ToArray() : [];
@@ -323,9 +314,9 @@ public partial class MainViewModel : ObservableObject
             throw new ArgumentException("Unknown command.");
 
         var connect = command == "connect";
-        while (connect && editor.State == EditorState.Connecting && _sessions.IsBusy(editor))
+        while (connect && editor.State == EditorState.Connecting && IsChanging(editor))
             await Task.Delay(100, _cts.Token);
-        if (_sessions.IsBusy(editor))
+        if (IsChanging(editor))
             throw new InvalidOperationException("Operation in progress. Check status.");
         if (connect && editor.State == EditorState.Connected ||
             !connect && editor.State == EditorState.Available)
@@ -372,7 +363,7 @@ public partial class MainViewModel : ObservableObject
             var selected = SelectedEditor;
             foreach (var previous in EditorInstances.ToArray())
             {
-                if (!_sessions.IsBusy(previous) &&
+                if (!IsChanging(previous) &&
                     !detected.Any(item => item.ProcessId == previous.ProcessId && item.ProjectPath == previous.ProjectPath))
                 {
                     _sessions.Release(previous);
@@ -419,12 +410,18 @@ public partial class MainViewModel : ObservableObject
             connected = [];
         }
 
+        if (_ready)
+        {
+            _registered.Clear();
+            foreach (var editor in EditorInstances)
+                if (connected.Any(instance => instance.Matches(editor, EditorInstances))) _registered.Add(editor);
+        }
         _sessions.Update(EditorInstances, connected);
         _paused.RemoveWhere(editor => !EditorInstances.Contains(editor));
-        if (_auto && _ready)
+        if (_preferences.AutoConnect && _ready)
             foreach (var editor in EditorInstances.ToArray())
                 if (editor.State == EditorState.Available && !_paused.Contains(editor) && CanConnectEditor(editor))
-                    await ConnectAvailableAsync(editor, connected.Any(instance => instance.Matches(editor, EditorInstances)));
+                    await ConnectAvailableAsync(editor, _registered.Contains(editor));
         RefreshCommands();
     }
 
@@ -460,6 +457,8 @@ public partial class MainViewModel : ObservableObject
         if (ScanEditorsCommand.ExecutionTask is { } scan)
             await scan;
         await _sessions.DrainAsync();
+        try { await Task.WhenAll(_packageOperations.Values.ToArray()); }
+        catch (Exception ex) { AppendLog($"[Package] {ex.Message}"); }
         _sessions.ReleaseAll();
         _coplayClient.Dispose();
         _packageCache.Dispose();

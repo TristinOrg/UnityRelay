@@ -11,7 +11,7 @@ public sealed class CoplayPackageCache : IDisposable
     public const string PackageName    = "com.coplaydev.unity-mcp";
     public const string PackageVersion = "10.3.0";
 
-    private const string IntegrationRelativePath = "Editor/HubIntegration/HubAutoConnect.cs";
+    internal const string IntegrationRelativePath = "Editor/HubIntegration/HubAutoConnect.cs";
     private const string IntegrationSource = """
         using System;
         using System.Runtime.InteropServices;
@@ -137,6 +137,9 @@ public sealed class CoplayPackageCache : IDisposable
         await _prepareLock.WaitAsync(cancellationToken);
         try
         {
+            if (await IsResidentValidAsync(ResidentPath, cancellationToken))
+                return ResidentPath;
+
             if (await IsValidAsync(BundledPackagePath, cancellationToken, false))
             {
                 progress?.Report((35, $"Using bundled Coplay package {PackageVersion}"));
@@ -186,7 +189,10 @@ public sealed class CoplayPackageCache : IDisposable
                 var packageParent = Path.GetDirectoryName(PackagePath)!;
                 Directory.CreateDirectory(packageParent);
                 if (Directory.Exists(PackagePath))
-                    Directory.Delete(PackagePath, recursive: true);
+                {
+                    // A separate tool or project may still use the existing source tree.
+                    return await PrepareActivityPackageAsync(stagedPath, cancellationToken);
+                }
                 Directory.Move(stagedPath, PackagePath);
             }
             finally
@@ -204,12 +210,19 @@ public sealed class CoplayPackageCache : IDisposable
         }
     }
 
+    internal static async Task<bool> IsResidentValidAsync(string path, CancellationToken token)
+    {
+        var recorder = Path.Combine(path, ActivityBridge.RelativePath);
+        return await IsValidAsync(path, token) && File.Exists(recorder)
+               && await File.ReadAllTextAsync(recorder, token) == ActivityBridge.Source;
+    }
+
     private async Task<string> PrepareActivityPackageAsync(string source, CancellationToken token)
     {
         var destination = ResidentPath;
-        if (await IsValidAsync(destination, token) &&
-            await File.ReadAllTextAsync(Path.Combine(destination, ActivityBridge.RelativePath), token) == ActivityBridge.Source)
-            return destination;
+        // Never replace a damaged cache in place while another project can still reference it.
+        if (Directory.Exists(destination) || File.Exists(destination))
+            destination += "-repair-" + Guid.NewGuid().ToString("N");
 
         var stage = destination + "-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(stage);

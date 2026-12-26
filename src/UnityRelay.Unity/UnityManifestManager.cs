@@ -198,6 +198,36 @@ public static class UnityManifestManager
     public static bool HasBackup(string projectPath)
         => File.Exists(Path.Combine(GetBackupDir(projectPath), ManifestFileName));
 
+    /// <summary>Recheck ownership on the latest manifest before changing just the Coplay entry.</summary>
+    internal static async Task ReplaceResidentAsync(
+        string projectPath, string? expected, string? replacement, CancellationToken ct)
+    {
+        var path = GetManifestPath(projectPath);
+        var text = await File.ReadAllTextAsync(path, ct);
+        var doc = JsonNode.Parse(text);
+        if (doc?["dependencies"] is not JsonObject deps)
+            throw new InvalidDataException("Missing package dependencies.");
+        var exists = deps.TryGetPropertyValue(CoplayPackageName, out var current);
+        if (HasBackup(projectPath) || Directory.Exists(Path.Combine(projectPath, "Packages", CoplayPackageName))
+            || exists != (expected != null) || current?.GetValue<string>() != expected)
+            throw new InvalidOperationException("Coplay dependency changed. Run package status before retrying.");
+
+        if (replacement == null)
+            deps.Remove(CoplayPackageName);
+        else
+            deps[CoplayPackageName] = ToFileDependency(path, replacement);
+
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, doc.ToJsonString(JsonOptions), ct);
+            if (await File.ReadAllTextAsync(path, ct) != text)
+                throw new InvalidOperationException("Unity manifest changed during the operation. Retry.");
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
+
     private static string ToFileDependency(string manifestPath, string packagePath)
     {
         // Unity resolves local package references from the manifest's Packages directory.
