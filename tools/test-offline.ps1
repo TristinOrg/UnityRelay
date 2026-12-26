@@ -1,5 +1,5 @@
 param(
-    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityRelay-0.3.0-win-x64",
+    [string] $PackageRoot = "$PSScriptRoot\..\artifacts\.offline-staging\UnityRelay-0.4.0-win-x64",
     [int] $Port = 18080
 )
 
