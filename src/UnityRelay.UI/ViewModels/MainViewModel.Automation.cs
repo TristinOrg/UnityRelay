@@ -198,9 +198,7 @@ public partial class MainViewModel
             sent = true;
             var result = await session.CallAsync(op.Tool!, arguments, execution);
             var failed = RelayOutput.Failed(result);
-            var reason = failed ? Value(result["structuredContent"]?["error"]) ??
-                (result["content"] is JsonArray { Count: > 0 } content ? Value(content[0]?["text"]) : null)
-                ?? "Coplay tool failed." : null;
+            var reason = failed ? RequestJournal.ToolFailure(result) : null;
             var outcome = !failed ? "Succeeded" : RequestJournal.FailureState(reason);
             var receipt = Journal.Finish(id!, outcome, reason);
             reusable = !failed;

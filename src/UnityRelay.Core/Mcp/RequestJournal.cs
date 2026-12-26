@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace UnityRelay.Core.Mcp;
 
 /// <summary>Small process-local receipts. Never retain full arguments or response bodies.</summary>
@@ -61,6 +63,26 @@ public sealed class RequestJournal
             "timed out", "timeout", "connection closed", "connection reset", "broken pipe" })
             if (error.Contains(reason, StringComparison.OrdinalIgnoreCase)) return "Unknown";
         return "Failed";
+    }
+
+    // Coplay may send an explanation followed by the actual transport error.
+    // Inspect only diagnostic fields and text, never the asset data or media.
+    public static string ToolFailure(JsonNode result)
+    {
+        var body = result["structuredContent"] as JsonObject;
+        var first = body?["error"]?.ToString();
+        if (first != null && FailureState(first) == "Unknown") return first;
+        var message = body?["message"]?.ToString();
+        if (message != null && FailureState(message) == "Unknown") return message;
+        first ??= message;
+        if (result["content"] is JsonArray parts)
+            foreach (var block in parts.OfType<JsonObject>())
+            {
+                if (block["type"]?.ToString() != "text" || block["text"]?.ToString() is not { Length: > 0 } text) continue;
+                if (FailureState(text) == "Unknown") return text;
+                first ??= text;
+            }
+        return first ?? "Coplay tool failed.";
     }
 
     public Receipt? Finish(string id, string state, string? error = null)

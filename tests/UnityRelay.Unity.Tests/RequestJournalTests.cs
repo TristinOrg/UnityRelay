@@ -12,6 +12,26 @@ public class RequestJournalTests
         Assert.Equal(expected, RequestJournal.FailureState(error));
 
     [Fact]
+    public void LaterErrorTextCanOverrideAnIntroductoryMessage()
+    {
+        var result = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"isError":true,"structuredContent":{"success":false,"error":"Tool failed"},
+             "content":[{"type":"text","text":"Opening scene"},{"type":"text","text":"Connection lost"}]}
+            """)!;
+        Assert.Equal("Connection lost", RequestJournal.ToolFailure(result));
+    }
+
+    [Fact]
+    public void NormalFailureIgnoresMediaAndUnrelatedData()
+    {
+        var result = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"isError":true,"structuredContent":{"success":false,"message":"Not found","data":{"timeout":60}},
+             "content":[{"type":"image","data":"disconnected"}]}
+            """)!;
+        Assert.Equal("Not found", RequestJournal.ToolFailure(result));
+    }
+
+    [Fact]
     public void TrackingDoesNotReplayOrLoseAnInFlightCall()
     {
         var journal = new RequestJournal();

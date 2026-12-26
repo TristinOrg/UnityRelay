@@ -170,7 +170,7 @@ internal sealed class NativeCallCapture(RequestJournal journal, McpSessionTarget
                 Text(envelope["result"]?["structuredContent"]?["data"]?["instance"]) is { Length: > 0 and <= 240 } confirmed)
                 _selection.Instance = confirmed;
             var outcome = failed
-                ? RequestJournal.FailureState(envelope["error"]?.ToString() ?? envelope["result"]?.ToString())
+                ? RequestJournal.FailureState(envelope["error"]?.ToString() ?? RequestJournal.ToolFailure(envelope["result"]!))
                 : "Succeeded";
             journal.Finish(RequestId, outcome);
             _finished = true;
