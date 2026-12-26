@@ -95,7 +95,11 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
                 upstreamRequest.Content = capture.ObserveRequest(request);
             }
             else if (request.HasEntityBody)
+            {
+                // Unobserved POSTs can also change the upstream session's selected editor.
+                if (request.HttpMethod == "POST") _targets.Remove(session);
                 upstreamRequest.Content = new StreamContent(request.InputStream);
+            }
 
             CopyRequestHeaders(context.Request, upstreamRequest);
 
