@@ -32,10 +32,7 @@ public sealed class RelaySession : IAsyncDisposable
             using var ack = await session._http.PostAsJsonAsync("", new
                 { jsonrpc = "2.0", method = "notifications/initialized" }, token);
             ack.EnsureSuccessStatusCode();
-            var selection = await session.RequestAsync("tools/call", new
-                { name = "set_active_instance", arguments = new { instance = session.Instance } }, token);
-            if (selection["structuredContent"]?["data"]?["instance"]?.GetValue<string>() != session.Instance)
-                throw new InvalidOperationException($"Coplay did not confirm {session.Instance}.");
+            await session.ConfirmSelectionAsync(token);
             return session;
         }
         catch
@@ -43,6 +40,15 @@ public sealed class RelaySession : IAsyncDisposable
             await session.DisposeAsync();
             throw;
         }
+    }
+
+    // Coplay resolves this locally. Reading editor/state instead would wait for a Unity frame.
+    public async Task ConfirmSelectionAsync(CancellationToken token)
+    {
+        var selection = await RequestAsync("tools/call", new
+            { name = "set_active_instance", arguments = new { instance = Instance } }, token);
+        if (selection["structuredContent"]?["data"]?["instance"]?.GetValue<string>() != Instance)
+            throw new InvalidOperationException($"Coplay did not confirm {Instance}.");
     }
 
     public Task<JsonNode> ListAsync(CancellationToken token) => RequestAsync("tools/list", new { }, token);

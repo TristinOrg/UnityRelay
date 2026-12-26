@@ -410,11 +410,17 @@ public partial class MainViewModel : ObservableObject
             connected = [];
         }
 
+        _registrations.Clear();
         if (_ready)
         {
             _registered.Clear();
             foreach (var editor in EditorInstances)
-                if (connected.Any(instance => instance.Matches(editor, EditorInstances))) _registered.Add(editor);
+            {
+                var match = connected.FirstOrDefault(instance => instance.Matches(editor, EditorInstances));
+                if (match == null) continue;
+                _registered.Add(editor);
+                if (match.SessionId != null) _registrations[editor] = match.SessionId;
+            }
         }
         _sessions.Update(EditorInstances, connected);
         _paused.RemoveWhere(editor => !EditorInstances.Contains(editor));

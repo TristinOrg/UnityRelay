@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -78,6 +79,7 @@ public partial class MainViewModel
         string? issue = null;
         JsonNode? state = null;
         RelaySession? session = null;
+        string? registration = null;
         var reusable = false;
 
         HubResult Failure(string reason, string status)
@@ -106,20 +108,24 @@ public partial class MainViewModel
                 else
                 {
                     issue = null;
+                    registration = _registrations.GetValueOrDefault(editor);
                     var cached = Borrow(editor, op.Scope);
                     session = cached;
                     try
                     {
                         session ??= await RelaySession.OpenAsync(editor.ProjectName, editor.ProjectPath, pending,
                             new Uri(CoplayEndpoint, "mcp"));
-                        if (op.Wait || op.Command is "context" or "wait" or "doctor" || cached != null)
+                        if (op.Wait || op.Command is "context" or "wait" or "doctor")
                         {
                             state = await session.ReadStateAsync(pending);
                             PublishReadiness(editor, state["advice"]!["ready_for_tools"]!.GetValue<bool>());
                         }
+                        else if (cached != null)
+                            await session.ConfirmSelectionAsync(pending);
                         if (op.Wait && state?["advice"]?["ready_for_tools"]?.GetValue<bool>() != true)
                             issue = "Blocked: " + state?["advice"]?["blocking_reasons"]?.ToJsonString();
-                        else if (editor.State == EditorState.Connected && EditorInstances.Contains(editor))
+                        else if (editor.State == EditorState.Connected && EditorInstances.Contains(editor) &&
+                            registration == _registrations.GetValueOrDefault(editor))
                             break;
                         else issue = "Editor disconnected during preflight.";
                     }
@@ -170,7 +176,8 @@ public partial class MainViewModel
             var result = await session.CallAsync(op.Tool!, arguments, execution);
             var failed = RelayOutput.Failed(result);
             var reason = failed ? Value(result["structuredContent"]?["error"]) ??
-                Value(result["content"]?[0]?["text"]) ?? "Coplay tool failed." : null;
+                (result["content"] is JsonArray { Count: > 0 } content ? Value(content[0]?["text"]) : null)
+                ?? "Coplay tool failed." : null;
             var outcome = !failed ? "Succeeded" : RequestJournal.FailureState(reason);
             Journal.Finish(id!, outcome, reason);
             reusable = !failed;
@@ -188,7 +195,7 @@ public partial class MainViewModel
         }
         finally
         {
-            if (session != null) ReturnSession(editor, reusable ? op.Scope : null, session);
+            if (session != null) ReturnSession(editor, reusable ? op.Scope : null, registration, session);
         }
     }
 

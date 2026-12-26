@@ -40,6 +40,9 @@ public sealed class CoplayMcpClient : IDisposable
 /// </summary>
 public sealed class CoplayUnityInstance
 {
+    [System.Text.Json.Serialization.JsonPropertyName("session_id")]
+    public string? SessionId { get; init; }
+
     [System.Text.Json.Serialization.JsonPropertyName("project")]
     public string Project { get; init; } = string.Empty;
 
