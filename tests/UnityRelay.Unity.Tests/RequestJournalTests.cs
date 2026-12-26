@@ -1,0 +1,37 @@
+using UnityRelay.Core.Mcp;
+
+namespace UnityRelay.Unity.Tests;
+
+public class RequestJournalTests
+{
+    [Theory]
+    [InlineData("Unity plugin session disconnected while awaiting command_result", "Unknown")]
+    [InlineData("Timed out waiting for response", "Unknown")]
+    [InlineData("Prefab not found", "Failed")]
+    public void LostToolResultsAreNotConfirmedFailures(string error, string expected) =>
+        Assert.Equal(expected, RequestJournal.FailureState(error));
+
+    [Fact]
+    public void TrackingDoesNotReplayOrLoseAnInFlightCall()
+    {
+        var journal = new RequestJournal();
+        var id = journal.Begin("A@123", "manage_scene", "save", id: "write-1");
+        Assert.Equal("Pending", journal.Find(id)?.Status);
+        journal.MarkSent(id);
+        Assert.Throws<InvalidOperationException>(() => journal.Begin("A@123", "manage_scene", id: id));
+        Parallel.For(0, 300, _ => journal.Finish(journal.Begin(null, "query"), "Succeeded"));
+        Assert.Equal(256, journal.Recent(1000).Length);
+        Assert.Equal("Running", journal.Find(id)?.Status);
+        journal.Finish(id, "Unknown", "connection lost");
+        journal.Finish(id, "Succeeded");
+        Assert.Equal("Unknown", journal.Find(id)?.Status);
+        Assert.NotNull(journal.Find(id)?.DurationMs);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("two words")]
+    [InlineData("file/path")]
+    public void RejectsInvalidKeys(string id) =>
+        Assert.Throws<ArgumentException>(() => new RequestJournal().Begin("A", "query", id: id));
+}

@@ -1,0 +1,80 @@
+namespace UnityRelay.Core.Mcp;
+
+/// <summary>Small process-local receipts. Never retain full arguments or response bodies.</summary>
+public sealed class RequestJournal
+{
+    private const int Limit = 256;
+    private readonly object _sync = new();
+    private readonly List<Receipt> _history = [];
+
+    public sealed record Receipt(string RequestId, string? Instance, string Tool, string? Action, string? Target,
+        string Source, string Status, DateTimeOffset Started, long? DurationMs = null, string? Error = null);
+
+    public string Begin(string? instance, string tool, string? action = null, string? target = null,
+        string? id = null, string source = "cli")
+    {
+        id ??= Guid.NewGuid().ToString("N")[..16];
+        if (id.Length is < 1 or > 64 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new ArgumentException("Request ID must be 1-64 letters, digits, hyphens or underscores.");
+        lock (_sync)
+        {
+            if (_history.Any(r => r.RequestId == id))
+                throw new InvalidOperationException($"Duplicate request. Check request {id} before proceeding.");
+            if (_history.Count >= Limit)
+            {
+                var oldest = _history.FindLastIndex(r => r.DurationMs != null);
+                if (oldest < 0) throw new InvalidOperationException("Too many in-flight requests.");
+                _history.RemoveAt(oldest);
+            }
+            _history.Insert(0, new(id, Clip(instance), Clip(tool)!, Clip(action), Clip(target), source,
+                "Pending", DateTimeOffset.UtcNow));
+        }
+        return id;
+    }
+
+    public Receipt? Find(string id)
+    {
+        lock (_sync) return _history.FirstOrDefault(r => r.RequestId == id);
+    }
+
+    public Receipt[] Recent(int count)
+    {
+        lock (_sync) return _history.Take(count).ToArray();
+    }
+
+    public void MarkSent(string id)
+    {
+        lock (_sync)
+        {
+            var i = _history.FindIndex(r => r.RequestId == id && r.Status == "Pending");
+            if (i >= 0) _history[i] = _history[i] with { Status = "Running" };
+        }
+    }
+
+    // Coplay may return success:false after a command was sent but its result was lost.
+    public static string FailureState(string? error)
+    {
+        if (error == null) return "Failed";
+        foreach (var reason in new[] { "disconnected", "connection lost", "awaiting command_result",
+            "timed out", "timeout", "connection closed", "connection reset", "broken pipe" })
+            if (error.Contains(reason, StringComparison.OrdinalIgnoreCase)) return "Unknown";
+        return "Failed";
+    }
+
+    public void Finish(string id, string state, string? error = null)
+    {
+        lock (_sync)
+        {
+            var i = _history.FindIndex(r => r.RequestId == id && r.DurationMs == null);
+            if (i < 0) return;
+            var request = _history[i];
+            _history[i] = request with
+            {
+                Status = state, Error = Clip(error),
+                DurationMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - request.Started).TotalMilliseconds)
+            };
+        }
+    }
+
+    private static string? Clip(string? text) => text is { Length: > 240 } ? text[..240] + "…" : text;
+}
