@@ -52,6 +52,11 @@ def verify(project):
     assert "manage_scene" in tools["data"]["tools"] and size < raw_size
     schema, schema_size = run("tools", project, "--schema", "manage_scene", "--session", scope)
     assert schema["data"]["schema"]["name"] == "manage_scene"
+    match, search_size = run("tools", project, "--search", "SCENE", "--session", scope)
+    assert match["data"]["tools"] == [n for n in tools["data"]["tools"] if "scene" in n.lower()]
+    params, params_size = run("tools", project, "--params", "manage_scene", "--session", scope)
+    assert "get_active" in params["data"]["params"]["action"]["enum"] and params_size < schema_size
+    assert params["data"]["instance"] == tools["instance"]
     assert run("tools", project, "--max-chars", "128")[0]["truncated"]
     key = scope + "-" + str(editor["pid"])
     before = run("activity", project, "--last", "1")[0]["data"]["total"]
@@ -69,7 +74,8 @@ def verify(project):
     page = run("activity", project, "--since", str(before))[0]["data"]
     assert page["total"] > before and page["entries"]
     print(name, "o200k_base tokens" if encoding else "characters",
-          dict(raw_tools=raw_size, tools=size, schema=schema_size, context=context_size, call=call_size))
+          dict(raw_tools=raw_size, tools=size, search=search_size, schema=schema_size,
+               params=params_size, context=context_size, call=call_size))
     return tools["instance"]
 
 

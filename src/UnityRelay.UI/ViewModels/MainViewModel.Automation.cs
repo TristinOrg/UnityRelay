@@ -175,10 +175,17 @@ public partial class MainViewModel
             {
                 var tools = await session.ListAsync(pending);
                 reusable = true;
-                if (op.Tool == null) return new(true, new { instance, result = tools });
+                if (op.Tool == null)
+                {
+                    ToolDirectory.Filter(tools, op.Search, op.NamesOnly);
+                    return new(true, new { instance, result = tools });
+                }
                 var schema = tools["tools"]?.AsArray().FirstOrDefault(t => t?["name"]?.ToString() == op.Tool);
-                return schema == null ? new(false, new { instance }, $"Unknown tool: {op.Tool}")
-                    : new(true, new { instance, schema });
+                if (schema == null) return new(false, new { instance }, $"Unknown tool: {op.Tool}");
+                if (!op.Parameters) return new(true, new { instance, schema });
+                var signature = ToolDirectory.Parameters(schema);
+                signature["instance"] = instance;
+                return new(true, signature);
             }
 
             // No retry past this point. Keep reading the outcome if the requesting CLI exits.

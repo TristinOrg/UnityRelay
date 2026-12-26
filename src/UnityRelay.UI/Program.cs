@@ -35,7 +35,8 @@ sealed class Program
                     unity-relay package status|install|update|repair|uninstall [project]
                     unity-relay context [project|--all] [--scene] [--last 0..60]
                     unity-relay doctor [project|--all] | wait [project] [--timeout seconds]
-                    unity-relay tools [project] [--schema name] | call [project] <tool> [--args JSON|-] [--id key]
+                    unity-relay tools [project] [--search text|--params name|--schema name]
+                    unity-relay call [project] <tool> [--args JSON|-] [--id key]
                     unity-relay request [id|--last 1..256]
                     unity-relay activity [project|--all] [--last 1..60] [--since n] [--changes|--errors]
                     unity-relay watch [project|--all] [--since n] [--json] [--once]
@@ -79,7 +80,7 @@ sealed class Program
                     command.Add("--scene");
                 if (command[0] == "activity" && !raw && !command.Contains("--last") && !command.Contains("--since"))
                     command.AddRange(["--last", "5"]);
-                var result = RelayCommands.RunAsync(command.ToArray()).GetAwaiter().GetResult();
+                var result = RelayCommands.RunAsync(command.ToArray(), raw).GetAwaiter().GetResult();
                 var envelope = JsonSerializer.SerializeToNode(result, HubControl.Json)!;
                 Console.WriteLine(RelayOutput.Render(envelope, raw, fields, maxChars));
                 return result.Ok ? 0 : 1;
