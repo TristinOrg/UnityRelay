@@ -4,7 +4,7 @@ This document explains how any AI agent or automation client can control one or 
 
 ## Connect from a local terminal
 
-From the extracted Windows folder, run the following commands in PowerShell. The first request starts UnityRelay in the system tray. Later commands reuse the same UnityRelay and editor sessions.
+From the extracted Windows folder, run the following commands in PowerShell. The first request starts UnityRelay in the system tray. Later commands reuse the same background process and editor connections.
 
 ```powershell
 .\unity-relay.cmd list
@@ -15,29 +15,47 @@ From the extracted Windows folder, run the following commands in PowerShell. The
 
 Use the exact project name, absolute project directory, or Unity process ID from `list`. If names repeat, use a path or PID. Use `connect --all` or `disconnect --all` only when the user intends to target every open editor. First connection installs Coplay through a persistent local UPM reference. Unity must resolve and load it once. Reconnect and disconnect toggle the editor transport without rewriting package files. Keep the referenced cache directory available. Review machine-specific paths in `Packages/manifest.json` and `Packages/packages-lock.json` before committing a Unity project.
 
-Use `unity-relay.cmd stop` to request a graceful shutdown of the shared Relay process. All managed editors disconnect and retain the package. The next command starts Relay again. If automatic connection is enabled, it will reconnect eligible editors. To remove the package intentionally, disable automatic connection, disconnect the project and remove the local Coplay dependency in Unity Package Manager.
+Use `unity-relay.cmd stop` to exit the shared process. This disconnects managed editors and clears the memory-only receipts and activity. Quit older tray versions before switching CLI builds.
 
-Commands return JSON with `ok`, `data`, and `error`. Exit code 2 means invalid syntax and 1 means a request failed. A connection can still be pending after 30 seconds. Poll `status` until the state is `Connected` before using Unity tools. After a batch error, run `list` to check each project. Use **Show Relay** or **Exit** from the tray menu.
+## Low-token workflow
 
-## Activity
-
-Run `unity-relay.cmd activity MyProject` or omit the target inside its project directory. The result includes the total received and up to 60 recent entries, newest first, independent of the sidebar filter. Activity records Coplay tool calls completed in that editor. Relay status checks, resource reads, and operations performed outside Coplay do not count. History survives disconnect and reconnect within the same editor process and is cleared when that editor closes or Relay exits.
-
-## CLI routing and readiness
-
-Use the executable or wrapper on PATH from a project subdirectory. Omit the target for status, connect, disconnect, wait, tools and call to resolve the nearest open project. Use `resolve [directory]` to preview the match. Ambiguous names fail. For example, in PowerShell
+From a project subdirectory, omit the target to resolve the nearest open editor. Use a path or PID when names collide. Commands return JSON. Test `ok` and the exit code (0 success, 1 failed, 2 syntax). Compact output omits nulls. Watch streams JSON lines.
 
 ```powershell
-unity-relay.cmd resolve .
-unity-relay.cmd wait --timeout 60
-unity-relay.cmd tools
-'{"action":"get_active"}' | unity-relay.cmd call manage_scene --args -
+unity-relay.cmd context --fields scene,ready
+unity-relay.cmd tools --schema manage_scene
+'{"action":"get_active"}' | unity-relay.cmd call manage_scene --args - --wait --timeout 45 --fields path,isDirty
+unity-relay.cmd activity --since 12 --changes
 ```
 
-- `auto on|off|status` controls a per-user preference, initially off. Enabling it can change dependencies in every open or newly detected project. Discovery reuses the Relay installation and leaves project-owned Coplay dependencies alone. Disabling it leaves current connections intact. Manual disconnect pauses that editor for the current run.
-- `doctor [target]` reports one editor or all editors. `wait [target] [--timeout seconds]` polls Coplay readiness for a matching open editor (default 30, range 1–360). Both return nonzero when readiness cannot be confirmed. First installation still requires Unity to resolve and load the package. Relay does not bring Unity to the foreground.
-- `tools [target]` and `call [target] <name> [--args JSON|-]` open a fresh MCP session, verify the selected project hash and close the session after use. Pass a JSON object or use a dash for stdin. Use the exact tool schema from Coplay. Routing overrides are rejected. Concurrent writes to the same project still need coordination. Do not blindly retry a timed-out write.
-- Exit any older tray instance before upgrading. The background process is shared by all CLI clients.
+- `context [target|--all]` reads Coplay's editor state and the last two activity summaries. Use `--last 0` to skip history. `--scene` or requesting `unsaved` reads the active scene with one extra tool call when ready. A missing flag means unknown. Check `ready` even when the snapshot succeeded.
+- `tools [target]` lists names. Fetch only the schema you need with `--schema NAME`. Native MCP clients still receive original Coplay schemas and responses.
+- `--compact` is the CLI default. It removes duplicate content, abbreviates editor lists, and replaces encoded images, audio and blobs with size markers. `--fields editors.project,editors.state` selects fields under data, including array members. Identity and errors are retained. Use `--raw` for the full response, including media. Do not repeat writes to retrieve omitted details.
+- `--max-chars 2048` or the environment variable `UNITY_RELAY_MAX_CHARS` limits compact JSON length (minimum 128 characters). A shortened response carries `truncated:true`. This is a character budget, not a tokenizer. `--raw` ignores the environment budget and cannot be combined with explicit limits or fields. Watch has its own stream format.
+- `doctor [target]` checks all editors by default. `wait [target]` waits up to 30 seconds. Add `--wait` to `tools` or `call` to wait for registration and readiness before dispatch. `--timeout` covers the whole command on the server (1–360 seconds, 300 by default for tools and call). A closed editor is never silently retargeted.
+- The default is a fresh CLI session. To reuse a session, supply a unique `--session KEY` per AI working session or set `UNITY_RELAY_SESSION`. Up to 16 idle sessions are kept for 60 seconds, separated by editor and scope. Concurrent invocations do not share an in-flight session. Coordinate concurrent edits yourself.
+
+## Request receipts
+
+Use `call [target] TOOL --id UNIQUE_KEY --args -` with a JSON object on stdin. Choose a new key for every intended operation. A retained key cannot be submitted twice. Without a key, Relay assigns one. Use `request KEY` or `request --last 5` to inspect metadata. These receipts live in memory (256 entries). They do not retain the complete arguments or result.
+
+`Pending` precedes dispatch and `Running` means dispatch started. `Cancelled` means Relay stopped before sending the tool. `Rejected` with `sent:false` applies to the current attempt. Look up the original receipt when the ID is a duplicate. Compact call responses keep `requestId` and `status` at the top level even if the tool response was lost.
+
+A missing receipt or `Unknown` outcome cannot establish whether a write ran. Inspect the target before considering another write. Relay never resends a dispatched tool. Relay evicts confirmed outcomes before uncertain ones. Deduplication ends at eviction or restart.
+
+The HTTP proxy also observes single uncompressed JSON-RPC `tools/call` requests up to 128 KiB and returns `X-UnityRelay-Request-Id` for tracked requests. Large, encoded or incomplete responses may yield `Unknown`. Native calls get unique receipts, not CLI duplicate protection.
+
+## Activity and watch
+
+`activity [target|--all]` returns the latest five summaries per editor by default. Use `--last 1..60`, `--since N`, `--changes` or `--errors`. The activity sequence is per editor. Only completed Coplay tools count. History survives a disconnect but ends with the editor or Relay process.
+
+`watch [target|--all] --json` emits a snapshot followed by connection changes, activity and observed readiness changes. Readiness comes from state queries such as context, doctor and wait. Watch does not issue extra Unity calls. Use `--once` for one page, or `--since N` to resume by **global watch event ID**. A gap or reset means the old cursor is no longer usable. Take a new snapshot after a Relay restart.
+
+## Resident packages
+
+- `auto on|off|status` controls reconnecting installed projects. Fresh profiles default to on. Existing choices are retained. Manual disconnect pauses that instance until reconnect or restart.
+- `auto-install on|off|status` separately opts into installing the package in newly discovered eligible projects when auto is on. Defaults to off. Explicit `connect` can still install the package.
+- `package status [target]` reports current, absent, outdated, broken, external or legacy and suggests a next step where available. After disconnecting the editor, use `package install|update|repair|uninstall [target]` to manage the pinned integration. These operations can change the manifest and trigger Unity package resolution. External packages are left alone. Disable automatic installation before permanently uninstalling.
 
 ## Endpoint and lifecycle
 
@@ -214,7 +232,7 @@ If the response content type is `text/event-stream`, parse the JSON value from t
 
 ## Operational rules for agents
 
-- Prefer native MCP configuration for routine work; use manual HTTP primarily for diagnostics and integration tests.
+- For small responses use CLI field selection and fetch one schema at a time. Native MCP supports the full Coplay tool catalog. Reserve manual HTTP for diagnostics and integration tests.
 - Cache tool schemas within one session instead of repeatedly calling `tools/list`.
 - Always inspect `mcpforunity://instances` and select the intended instance before mutating a project when multiple Editors are connected.
 - Use exact asset paths beginning with `Assets/`.

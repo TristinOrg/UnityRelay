@@ -10,14 +10,17 @@
 
 ## CLI 自動化
 
-`unity-relay.cmd auto on` で起動中のエディターと新しく検出したエディターに自動接続します。初期設定はオフです。設定は再起動後も保持され、対象プロジェクトに Coplay を初回のみインストールします。`auto off` で自動接続を停止できます。
+新規ユーザーは導入済みプロジェクトに自動再接続します。新しいプロジェクトへの自動インストールは `auto-install on` で別途有効にします。`package status MyGame` で状態を確認し、更新や削除の前に切断してください。
+
+CLI は既定で簡潔な JSON を返します。`--fields` で項目を選択し、`--max-chars` で長さを制限できます。完全な応答は `--raw` で取得できます。書き込みの再試行前にリクエスト ID と対象の状態を確認してください。
 
 ```powershell
-.\unity-relay.cmd doctor
-.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
-.\unity-relay.cmd wait MyGame --timeout 60
-.\unity-relay.cmd tools MyGame
-'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+.\unity-relay.cmd list
+.\unity-relay.cmd context --all --fields scene,ready
+.\unity-relay.cmd tools MyGame --schema manage_scene
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --wait --fields path,isDirty
+.\unity-relay.cmd request --last 3
+.\unity-relay.cmd watch --all --once
 ```
 
 [AI Agent Guide](MCP_AGENT_GUIDE.md)

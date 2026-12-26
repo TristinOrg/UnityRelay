@@ -12,14 +12,17 @@ UnityRelay is a lightweight gateway for connecting AI coding assistants to multi
 
 ## CLI automation
 
-Run `unity-relay.cmd auto on` to connect open and newly discovered editors. This opt-in setting persists across restarts. It installs Coplay once in each eligible project. Use `auto off` to stop discovery-driven connections. Manual disconnect pauses that editor until reconnect or restart.
+New profiles reconnect projects with an installed Relay package. Installing Coplay in newly detected projects requires a separate opt-in with `auto-install on`. Check a project with `package status MyGame`. Disconnect before package changes.
+
+The CLI defaults to compact JSON. Choose fields with `--fields`, set a budget with `--max-chars`, or get full output with `--raw`. If a write times out, inspect its request ID and target before retrying.
 
 ```powershell
-.\unity-relay.cmd doctor
-.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
-.\unity-relay.cmd wait MyGame --timeout 60
-.\unity-relay.cmd tools MyGame
-'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+.\unity-relay.cmd list
+.\unity-relay.cmd context --all --fields scene,ready
+.\unity-relay.cmd tools MyGame --schema manage_scene
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --wait --fields path,isDirty
+.\unity-relay.cmd request --last 3
+.\unity-relay.cmd watch --all --once
 ```
 
 [AI Agent Guide](MCP_AGENT_GUIDE.md)
@@ -82,6 +85,8 @@ pwsh ./tools/test-offline.ps1
 ```
 
 The offline build requires the Coplay package to be cached by connecting one Unity project first. The build script creates a ZIP and SHA-256 file in `artifacts/`.
+
+To verify CLI routing and compact output, run `python tools/test-ai.py path/to/UnityRelay.exe MyGame AnotherGame` against two connected editors. The test reads the active scenes and checks request receipts and events. Add `--tokens` with `tiktoken` installed for response sizes using `o200k_base`.
 
 ## Project status and contributing
 

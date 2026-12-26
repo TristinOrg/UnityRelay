@@ -10,14 +10,17 @@
 
 ## CLI 自动化
 
-运行 `unity-relay.cmd auto on` 可自动连接当前和后续打开的编辑器。该选项默认关闭，开启后跨重启生效，会为符合条件的项目一次性安装 Coplay。使用 `auto off` 停止自动接入。手动断开的实例会暂停自动连接，直到手动重连或重启。
+首次使用默认自动重连已安装 Relay 插件的项目。自动给新项目安装 Coplay 需单独开启 `auto-install on`。用 `package status MyGame` 查看插件状态，更新、修复或卸载前先断开连接。
+
+CLI 默认返回精简 JSON。用 `--fields` 选择字段，`--max-chars` 限制长度，`--raw` 获取完整结果。写操作超时后，先用 `request 请求ID` 核对记录并检查项目，避免重复执行。
 
 ```powershell
-.\unity-relay.cmd doctor
-.\unity-relay.cmd resolve D:\Projects\MyGame\Assets
-.\unity-relay.cmd wait MyGame --timeout 60
-.\unity-relay.cmd tools MyGame
-'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args -
+.\unity-relay.cmd list
+.\unity-relay.cmd context --all --fields scene,ready
+.\unity-relay.cmd tools MyGame --schema manage_scene
+'{"action":"get_active"}' | .\unity-relay.cmd call MyGame manage_scene --args - --wait --fields path,isDirty
+.\unity-relay.cmd request --last 3
+.\unity-relay.cmd watch --all --once
 ```
 
 [AI Agent Guide](MCP_AGENT_GUIDE.md)
