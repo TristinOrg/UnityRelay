@@ -72,6 +72,21 @@ public class RelayOutputTests
     }
 
     [Fact]
+    public void MissingToolResultPreservesTheTopLevelReceiptEvenWithProjection()
+    {
+        var response = JsonNode.Parse("""
+            {"ok":false,"data":{"instance":"Game@abc","requestId":"k","status":"Unknown","sent":true},"error":"timeout"}
+            """)!;
+        var result = JsonNode.Parse(RelayOutput.Render(response, fields: "name"))!;
+        Assert.Equal("k", result["requestId"]!.GetValue<string>());
+        Assert.Equal("Unknown", result["status"]!.GetValue<string>());
+        Assert.True(result["sent"]!.GetValue<bool>());
+        Assert.Equal("Game@abc", result["instance"]!.GetValue<string>());
+        Assert.Equal("timeout", result["error"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(response, JsonNode.Parse(RelayOutput.Render(response, raw: true))));
+    }
+
+    [Fact]
     public void SchemaInspectionPreservesNullDefaults()
     {
         var schema = JsonNode.Parse("""{"instance":"Game@abc","schema":{"properties":{"name":{"default":null}}}}""")!;

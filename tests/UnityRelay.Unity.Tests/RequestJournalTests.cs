@@ -29,6 +29,21 @@ public class RequestJournalTests
     }
 
     [Theory]
+    [InlineData("Succeeded", true)]
+    [InlineData("Unknown", false)]
+    public void UncertainResultsOutlastConfirmedCallsWithinBoundedHistory(string subsequent, bool retained)
+    {
+        var journal = new RequestJournal();
+        var id = journal.Begin("A", "save", id: "uncertain");
+        journal.MarkSent(id);
+        journal.Finish(id, "Unknown");
+        for (var i = 0; i < 300; i++) journal.Finish(journal.Begin(null, "query"), subsequent);
+        Assert.Equal(256, journal.Recent(1000).Length);
+        Assert.Equal(retained, journal.Find(id) != null);
+        if (retained) Assert.Throws<InvalidOperationException>(() => journal.Begin("A", "save", id: id));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("two words")]
     [InlineData("file/path")]

@@ -48,6 +48,14 @@ public static class RelayOutput
             if (fields != null && output["ok"]?.GetValueKind() == JsonValueKind.True && output["data"] != null)
                 output.Remove("message");
         }
+        else if (output["ok"]?.GetValueKind() == JsonValueKind.False &&
+                 output["data"] is JsonObject failure && failure["requestId"] != null)
+        {
+            // A transport failure has no MCP result. Keep receipt fields in the same place as a normal call.
+            foreach (var (key, value) in failure)
+                if (value != null && !output.ContainsKey(key)) output[key] = value.DeepClone();
+            output.Remove("data");
+        }
         else if (fields == null)
         {
             Summarize(output["data"]);

@@ -72,9 +72,20 @@ public partial class MainViewModel
     {
         var instance = $"{editor.ProjectName}@{CoplayUnityInstance.ProjectHash(editor.ProjectPath)}";
         var arguments = op.Arguments ?? new JsonObject();
-        var id = op.Command == "call" ? Journal.Begin(instance, op.Tool!, Value(arguments["action"]),
-            Value(arguments["prefabPath"] ?? arguments["prefab_path"] ?? arguments["assetPath"]
-                ?? arguments["path"] ?? arguments["target"] ?? arguments["name"]), op.RequestId) : null;
+        string? id = null;
+        if (op.Command == "call")
+        {
+            try
+            {
+                id = Journal.Begin(instance, op.Tool!, Value(arguments["action"]),
+                    Value(arguments["prefabPath"] ?? arguments["prefab_path"] ?? arguments["assetPath"]
+                        ?? arguments["path"] ?? arguments["target"] ?? arguments["name"]), op.RequestId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return new(false, new { instance, op.RequestId, status = "Rejected", sent = false }, ex.Message);
+            }
+        }
         var sent = false;
         string? issue = null;
         JsonNode? state = null;
@@ -191,7 +202,8 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            return Failure(ex.Message, sent && ex is not RelayRpcException ? "Unknown" : "Failed");
+            var outcome = !sent ? "Failed" : ex is RelayRpcException ? RequestJournal.FailureState(ex.Message) : "Unknown";
+            return Failure(ex.Message, outcome);
         }
         finally
         {

@@ -22,7 +22,9 @@ public sealed class RequestJournal
                 throw new InvalidOperationException($"Duplicate request. Check request {id} before proceeding.");
             if (_history.Count >= Limit)
             {
-                var oldest = _history.FindLastIndex(r => r.DurationMs != null);
+                // Prefer losing a confirmed result to losing the only trace of an uncertain write.
+                var oldest = _history.FindLastIndex(r => r.DurationMs != null && r.Status != "Unknown");
+                if (oldest < 0) oldest = _history.FindLastIndex(r => r.DurationMs != null);
                 if (oldest < 0) throw new InvalidOperationException("Too many in-flight requests.");
                 _history.RemoveAt(oldest);
             }
