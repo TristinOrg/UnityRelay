@@ -6,6 +6,9 @@ namespace UnityRelay.Core.Mcp;
 /// </summary>
 public sealed class HttpMcpReverseProxy : IAsyncDisposable
 {
+    public RequestJournal Requests { get; } = new();
+    private readonly McpSessionTargets _targets = new();
+
     private static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
@@ -15,6 +18,7 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
     private readonly HttpClient _client = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
+        UseProxy          = false,
         UseCookies         = false
     })
     {
@@ -73,14 +77,25 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
 
     private async Task HandleAsync(HttpListenerContext context, CancellationToken cancellationToken)
     {
+        NativeCallCapture? capture = null;
         try
         {
+            var request = context.Request;
+            var session = request.Headers["mcp-session-id"];
+            if (request.HttpMethod == "DELETE") _targets.Remove(session);
             using HttpRequestMessage upstreamRequest = new(
                 new HttpMethod(context.Request.HttpMethod),
                 BuildUpstreamUri(context.Request.Url));
 
-            if (context.Request.HasEntityBody)
-                upstreamRequest.Content = new StreamContent(context.Request.InputStream);
+            if (request.HttpMethod == "POST" && request.HasEntityBody &&
+                request.ContentLength64 <= NativeCallCapture.MaxBytes &&
+                request.Url?.AbsolutePath.TrimEnd('/') == "/mcp" && request.Headers["Content-Encoding"] == null)
+            {
+                capture = new NativeCallCapture(Requests, _targets, session);
+                upstreamRequest.Content = capture.ObserveRequest(request);
+            }
+            else if (request.HasEntityBody)
+                upstreamRequest.Content = new StreamContent(request.InputStream);
 
             CopyRequestHeaders(context.Request, upstreamRequest);
 
@@ -93,6 +108,8 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
             if (upstreamResponse.ReasonPhrase != null)
                 context.Response.StatusDescription = upstreamResponse.ReasonPhrase;
             CopyResponseHeaders(upstreamResponse, context.Response);
+            if (capture?.RequestId is { } id)
+                context.Response.Headers["X-UnityRelay-Request-Id"] = id;
 
             if (upstreamResponse.Content.Headers.ContentLength == 0)
             {
@@ -101,7 +118,11 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
             }
 
             await using var responseStream = await upstreamResponse.Content.ReadAsStreamAsync(cancellationToken);
-            await responseStream.CopyToAsync(context.Response.OutputStream, cancellationToken);
+            if (capture?.RequestId != null && upstreamResponse.Content.Headers.ContentEncoding.Count == 0)
+                await capture.ForwardResponseAsync(responseStream, context.Response.OutputStream,
+                    upstreamResponse.Content.Headers.ContentType?.MediaType == "text/event-stream", cancellationToken);
+            else
+                await responseStream.CopyToAsync(context.Response.OutputStream, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception ex)
@@ -116,6 +137,7 @@ public sealed class HttpMcpReverseProxy : IAsyncDisposable
         }
         finally
         {
+            capture?.Complete();
             context.Response.Close();
         }
     }
