@@ -3,29 +3,31 @@ using System.Text.Json.Nodes;
 
 namespace UnityRelay.Core.Mcp;
 
-/// <summary>One short-lived Coplay session per invocation. Never share a client's active editor.</summary>
+/// <summary>A Coplay session pinned to a single verified editor. One borrower at a time.</summary>
 public sealed class RelaySession : IAsyncDisposable
 {
-    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false })
-        { BaseAddress = new Uri("http://127.0.0.1:9000/mcp"), Timeout = TimeSpan.FromMinutes(5) };
+    private readonly HttpClient _http;
     private int _id;
     public string Instance { get; }
 
-    private RelaySession(string instance)
+    private RelaySession(string instance, Uri endpoint)
     {
+        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
+            { BaseAddress = endpoint, Timeout = TimeSpan.FromMinutes(6) };
         Instance = instance;
         _http.DefaultRequestHeaders.Add("Accept", "application/json, text/event-stream");
     }
 
-    public static async Task<RelaySession> OpenAsync(string project, string path, CancellationToken token)
+    public static async Task<RelaySession> OpenAsync(string project, string path, CancellationToken token, Uri? endpoint = null)
     {
-        var session = new RelaySession($"{project}@{CoplayUnityInstance.ProjectHash(path)}");
+        var session = new RelaySession($"{project}@{CoplayUnityInstance.ProjectHash(path)}",
+            endpoint ?? new Uri("http://127.0.0.1:9000/mcp"));
         try
         {
             await session.RequestAsync("initialize", new
             {
                 protocolVersion = "2025-06-18", capabilities = new { },
-                clientInfo = new { name = "UnityRelay", version = "0.3.0" }
+                clientInfo = new { name = "UnityRelay", version = "0.4.0" }
             }, token);
             using var ack = await session._http.PostAsJsonAsync("", new
                 { jsonrpc = "2.0", method = "notifications/initialized" }, token);
@@ -45,23 +47,34 @@ public sealed class RelaySession : IAsyncDisposable
 
     public Task<JsonNode> ListAsync(CancellationToken token) => RequestAsync("tools/list", new { }, token);
 
-    public Task<JsonNode> CallAsync(string name, JsonObject arguments, CancellationToken token)
+    public static void ValidateCall(string name, JsonObject arguments)
     {
-        if (name.Equals("set_active_instance", StringComparison.OrdinalIgnoreCase) ||
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith("--") ||
+            name.Equals("set_active_instance", StringComparison.OrdinalIgnoreCase) ||
             arguments.Any(pair => pair.Key.Equals("unity_instance", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("Select the target through UnityRelay only.");
+    }
+
+    public Task<JsonNode> CallAsync(string name, JsonObject arguments, CancellationToken token)
+    {
+        ValidateCall(name, arguments);
         return RequestAsync("tools/call", new { name, arguments }, token);
     }
 
-    public async Task<JsonNode> ReadAdviceAsync(CancellationToken token)
+    public async Task<JsonNode> ReadStateAsync(CancellationToken token)
     {
         var result = await RequestAsync("resources/read", new { uri = "mcpforunity://editor/state" }, token);
         var payload = JsonNode.Parse(result["contents"]![0]!["text"]!.GetValue<string>());
         var state = payload?["data"];
         if (state?["unity"]?["instance_id"]?.ToString() != Instance)
             throw new InvalidOperationException(payload?["message"]?.ToString() ?? "Unverified editor state.");
-        return state["advice"]?.DeepClone() ?? throw new InvalidOperationException("Missing Coplay readiness advice.");
+        if (state["advice"]?["ready_for_tools"] == null)
+            throw new InvalidOperationException("Missing Coplay readiness advice.");
+        return state;
     }
+
+    public async Task<JsonNode> ReadAdviceAsync(CancellationToken token) =>
+        (await ReadStateAsync(token))["advice"]!.DeepClone();
 
     private async Task<JsonNode> RequestAsync(string method, object parameters, CancellationToken token)
     {
@@ -79,8 +92,9 @@ public sealed class RelaySession : IAsyncDisposable
         {
             var message = JsonNode.Parse(frame);
             if (message?["id"]?.ToString() != id.ToString()) continue;
-            return message["result"] ?? throw new InvalidOperationException(
-                message["error"]?["message"]?.ToString() ?? "Missing MCP result.");
+            if (message["error"] != null)
+                throw new RelayRpcException(message["error"]?["message"]?.ToString() ?? "MCP request failed.");
+            return message["result"] ?? throw new InvalidDataException("Missing MCP result.");
         }
         throw new InvalidOperationException("Missing MCP response.");
     }
@@ -99,3 +113,6 @@ public sealed class RelaySession : IAsyncDisposable
         finally { _http.Dispose(); }
     }
 }
+
+/// <summary>A JSON-RPC error with a matching response ID, distinct from a lost response.</summary>
+public sealed class RelayRpcException(string message) : Exception(message);

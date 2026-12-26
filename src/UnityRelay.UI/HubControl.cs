@@ -10,7 +10,7 @@ using UnityRelay.UI.ViewModels;
 
 namespace UnityRelay.UI;
 
-internal sealed record HubRequest(string Command, string? Target);
+internal sealed record HubRequest(string Command, string? Target, Automation? Operation = null);
 internal sealed record HubResult(bool Ok, object? Data = null, string? Error = null);
 
 internal static class HubControl
@@ -25,7 +25,7 @@ internal static class HubControl
         {
             while (!token.IsCancellationRequested)
             {
-                var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 16,
+                var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 try { await pipe.WaitForConnectionAsync(token); }
                 catch
@@ -62,12 +62,40 @@ internal static class HubControl
                     exit();
                     return;
                 }
-                result = new HubResult(true, await model.ControlAsync(request.Command, request.Target));
+                if (request.Command == "automate" && request.Operation != null)
+                {
+                    using var disconnected = new CancellationTokenSource();
+                    using var finished = new CancellationTokenSource();
+                    var monitor = MonitorCallerAsync(reader, disconnected, finished.Token);
+                    try { result = await model.AutomateAsync(request.Operation, token, disconnected.Token); }
+                    finally
+                    {
+                        finished.Cancel();
+                        await monitor;
+                    }
+                }
+                else if (request.Command == "request")
+                    result = model.GetRequest(request.Target);
+                else if (request.Command is "events" or "activity-query")
+                    result = await model.EventsAsync(request.Command, request.Target, token);
+                else
+                    result = new HubResult(true, await model.ControlAsync(request.Command, request.Target));
             }
             catch (Exception ex) { result = new HubResult(false, Error: ex.Message); }
             await writer.WriteLineAsync(JsonSerializer.Serialize(result, Json));
         }
         catch (IOException) { /* The requesting process has exited. */ }
+    }
+
+    // A CLI client keeps the duplex pipe open for the whole operation. Cancel its
+    // preflight if that client disappears, but still collect any dispatched result.
+    private static async Task MonitorCallerAsync(StreamReader reader, CancellationTokenSource disconnected,
+        CancellationToken finished)
+    {
+        try { await reader.ReadLineAsync(finished); }
+        catch (OperationCanceledException) when (finished.IsCancellationRequested) { return; }
+        catch (IOException) { }
+        if (!finished.IsCancellationRequested) disconnected.Cancel();
     }
 
     public static async Task<HubResult> SendAsync(HubRequest request)

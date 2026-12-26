@@ -1,108 +1,111 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Threading;
 using System.Threading.Tasks;
 using UnityRelay.Core.Mcp;
 
 namespace UnityRelay.UI;
 
+/// <summary>Validated on both sides of the local control pipe.</summary>
+internal sealed record Automation(string Command, string Target, string? Tool, JsonObject? Arguments,
+    bool Wait, int Seconds, string? Scope, string? RequestId, int Last, bool Scene)
+{
+    public void Validate()
+    {
+        if (Command is not ("context" or "doctor" or "wait" or "call" or "tools") ||
+            string.IsNullOrWhiteSpace(Target) || (Target == "--all" && Command is not ("context" or "doctor")) ||
+            Seconds is < 1 or > 360 || Last is < 0 or > 60 || Scope is { Length: 0 or > 96 })
+            throw new ArgumentException("Invalid operation, target, session or limit.");
+        if (Command == "call")
+            RelaySession.ValidateCall(Tool ?? "", Arguments ?? new JsonObject());
+    }
+}
+
 internal static class RelayCommands
 {
-    private sealed record Editor(string Project, string Path, int Pid, string State, string? Error);
-    private sealed record Report(Editor Editor, bool Ready, object? Advice, string? Issue);
-
     private static string Target(string arg) => arg is "." or ".." ? Path.GetFullPath(arg) : arg;
 
-    private static async Task<JsonElement> QueryAsync(string command, string? target, CancellationToken token)
+    public static async Task<HubResult> RunAsync(string[] args)
     {
-        var result = await HubControl.SendAsync(new HubRequest(command, target)).WaitAsync(token);
-        if (!result.Ok) throw new InvalidOperationException(result.Error);
-        return (JsonElement)result.Data!;
+        if (args[0] is "context" or "doctor" or "wait" or "call" or "tools")
+            return await AutomateAsync(args);
+        if (args[0] == "activity")
+            return await RelayWatch.ActivityAsync(args);
+        if (args is ["request"] or ["request", "--last", _])
+        {
+            var count = args.Length == 1 ? 5 : Limit(args[2], 1, 256, "--last");
+            return await HubControl.SendAsync(new("request", $"last:{count}"));
+        }
+        if (args is ["request", var id] && !id.StartsWith("--"))
+            return await HubControl.SendAsync(new("request", id));
+        if (args is ["resolve"] or ["resolve", _])
+            args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
+        if (args is ["status" or "connect" or "disconnect"]) args = [args[0], "."];
+        if (args is ["package", "status" or "install" or "update" or "repair" or "uninstall", ..] &&
+            args.Length <= 3 && (args.Length == 2 || !args[2].StartsWith("--")))
+            return await HubControl.SendAsync(new("package-" + args[1], Target(args.Length == 3 ? args[2] : ".")));
+        if (args is ["auto" or "auto-install", "on" or "off" or "status"] or ["list" or "stop"])
+            return await HubControl.SendAsync(new(args[0], args.Length == 2 ? args[1] : null));
+        if (args is ["connect" or "disconnect" or "status", var project])
+            return await HubControl.SendAsync(new(args[0], Target(project)));
+        throw new ArgumentException("Invalid arguments. Run unity-relay --help.");
     }
 
-    private static async Task<Report> InspectAsync(Editor editor, CancellationToken token)
+    internal static int Limit(string value, int min, int max, string name)
     {
-        if (editor.State != "Connected")
-            return new(editor, false, null, editor.Error ?? (editor.State == "Available"
-                ? $"Run unity-relay connect {editor.Pid}." : "Waiting for Coplay registration. Check Unity package reload and dialogs."));
-        try
-        {
-            await using var session = await RelaySession.OpenAsync(editor.Project, editor.Path, token);
-            var advice = await session.ReadAdviceAsync(token);
-            return new(editor, advice["ready_for_tools"]?.GetValue<bool>() == true, advice, null);
-        }
-        catch (Exception ex) when (!token.IsCancellationRequested) { return new(editor, false, null, ex.Message); }
+        if (!int.TryParse(value, out var n) || n < min || n > max)
+            throw new ArgumentException($"{name} expects {min} to {max}.");
+        return n;
     }
 
-    public static async Task<HubResult> ForwardAsync(string[] args)
+    private static async Task<HubResult> AutomateAsync(string[] args)
     {
-        JsonObject arguments = new();
-        if (args is ["call", .., "--args", var json])
+        var command = args[0];
+        var wait = command == "wait";
+        var seconds = command is "tools" or "call" ? 300 : 30;
+        var scope = Environment.GetEnvironmentVariable("UNITY_RELAY_SESSION");
+        var scene = false;
+        var last = 2;
+        string? requestId = null, schema = null, json = null;
+        var positionals = new List<string>();
+        var options = new HashSet<string>();
+        for (var i = 1; i < args.Length; i++)
         {
-            if (json == "-") json = await Console.In.ReadToEndAsync();
-            arguments = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Expected a JSON object.");
-            args = args[..^2];
-        }
-        if (args is not (["tools"] or ["tools", _] or ["call", _] or ["call", _, _]))
-            throw new ArgumentException("Expected tools [project] or call [project] <tool> [--args JSON|-].");
-        var list = args[0] == "tools";
-        var target = Target(args.Length == (list ? 2 : 3) ? args[1] : ".");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        var token = timeout.Token;
-        var data = await QueryAsync("status", target, token);
-        var editor = data.Deserialize<Editor>(HubControl.Json)!;
-        if (editor.State != "Connected")
-            return new(false, editor, $"Editor is {editor.State}. Run unity-relay doctor.");
-        await using var session = await RelaySession.OpenAsync(editor.Project, editor.Path, token);
-        var result = list ? await session.ListAsync(token) : await session.CallAsync(args[^1], arguments, token);
-        var failed = result["isError"]?.GetValue<bool>() == true ||
-            result["structuredContent"]?["success"]?.ToString() == "false";
-        return new(!failed, new { session.Instance, result }, failed ? "Coplay tool failed." : null);
-    }
-
-    public static async Task<HubResult> CheckAsync(string[] args)
-    {
-        var wait = args[0] == "wait";
-        var seconds = 30;
-        if (wait && args is [.., "--timeout", var value])
-        {
-            if (!int.TryParse(value, out seconds) || seconds is < 1 or > 360)
-                throw new ArgumentException("Timeout must be 1 to 360 seconds.");
-            args = args[..^2];
-        }
-        if (args.Length > 2 || args is [_, "--timeout"]) throw new ArgumentException("Invalid target or timeout.");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
-        var token = deadline.Token;
-        Report? last = null;
-        try
-        {
-            if (!wait && args.Length == 1)
+            var option = args[i];
+            if (!option.StartsWith("--") || option == "--all")
             {
-                var data = await QueryAsync("list", null, token);
-                var editors = data.GetProperty("editors").Deserialize<Editor[]>(HubControl.Json)!;
-                var reports = await Task.WhenAll(editors.Select(e => InspectAsync(e, token)));
-                var ok = reports.Length > 0 && reports.All(r => r.Ready);
-                return new(ok, new { service = data.GetProperty("service"), error = data.GetProperty("error"), reports },
-                    ok ? null : "No editors or at least one editor is not ready.");
+                positionals.Add(option);
+                continue;
             }
-            var target = Target(args.Length == 2 ? args[1] : ".");
-            do
+            if (!options.Add(option)) throw new ArgumentException($"Repeated option: {option}.");
+            string Take() => ++i < args.Length && !args[i].StartsWith("--") ? args[i]
+                : throw new ArgumentException($"Missing value for {option}.");
+            switch (option)
             {
-                var data = await QueryAsync("status", target, token);
-                var editor = data.Deserialize<Editor>(HubControl.Json)!;
-                target = editor.Path;
-                last = await InspectAsync(editor, token);
-                if (last.Ready || !wait || editor.State == "Error")
-                    return new(last.Ready, last, last.Ready ? null : last.Issue ?? "Editor is busy.");
-                await Task.Delay(750, token);
-            } while (true);
+                case "--args" when command == "call": json = Take(); break;
+                case "--id" when command == "call": requestId = Take(); break;
+                case "--wait" when command is "call" or "tools": wait = true; break;
+                case "--schema" when command == "tools": schema = Take(); break;
+                case "--timeout": seconds = Limit(Take(), 1, 360, option); break;
+                case "--session": scope = Take(); break;
+                case "--last" when command == "context": last = Limit(Take(), 0, 60, option); break;
+                case "--scene" when command == "context": scene = true; break;
+                default: throw new ArgumentException($"Invalid {command} option: {option}.");
+            }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            return new(false, last, $"Timed out after {seconds} seconds.");
-        }
+        if (command == "call" && positionals.Count is not (1 or 2) ||
+            command != "call" && positionals.Count > 1)
+            throw new ArgumentException("Invalid target or tool. Run unity-relay --help.");
+        var target = positionals.Count == (command == "call" ? 2 : 1) ? Target(positionals[0])
+            : command == "doctor" ? "--all" : Target(".");
+        if (json == "-") json = await Console.In.ReadToEndAsync();
+        JsonObject? arguments = null;
+        if (json != null)
+            arguments = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Expected a JSON object.");
+        var op = new Automation(command, target, command == "call" ? positionals[^1] : schema, arguments,
+            wait, seconds, scope, requestId, last, scene);
+        op.Validate();
+        return await HubControl.SendAsync(new("automate", target, op));
     }
 }

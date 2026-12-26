@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Collections.Generic;
+using UnityRelay.Core.Mcp;
 
 namespace UnityRelay.UI;
 
@@ -26,16 +28,52 @@ sealed class Program
             Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
             if (args[0] is "--help" or "help" or "-h")
             {
-                Console.WriteLine("unity-relay auto on|off|status | list | stop | resolve [directory] | status [project] | activity [project] | connect <project|--all> | disconnect <project|--all>");
-                Console.WriteLine("unity-relay doctor [project] | wait [project] [--timeout seconds]");
-                Console.WriteLine("unity-relay tools [project] | call [project] <tool> [--args JSON|-]");
-                Console.WriteLine("Use the exact project name, full path, or Unity PID. Output is JSON.");
+                Console.WriteLine("""
+                    unity-relay list | stop | resolve [directory] | status [project] | (connect|disconnect) [project|--all]
+                    unity-relay auto|auto-install on|off|status
+                    unity-relay package status|install|update|repair|uninstall [project]
+                    unity-relay context [project|--all] [--scene] [--last 0..60]
+                    unity-relay doctor [project|--all] | wait [project] [--timeout seconds]
+                    unity-relay tools [project] [--schema name] | call [project] <tool> [--args JSON|-] [--id key]
+                    unity-relay request [id|--last 1..256]
+                    unity-relay activity [project|--all] [--last 1..60] [--since n] [--changes|--errors]
+                    unity-relay watch [project|--all] [--since n] [--json] [--once]
+                    tools/call: --wait. context/doctor/wait/tools/call: --timeout 1..360, --session client-key.
+                    JSON: --compact (default) or --raw. Compact: --fields a,b.c, --max-chars n (min 128).
+                    Target by name, full path or PID. Default: current directory. Doctor defaults to all.
+                    """);
                 return 0;
             }
             try
             {
-                var result = RunAsync(args).GetAwaiter().GetResult();
-                Console.WriteLine(JsonSerializer.Serialize(result, HubControl.Json));
+                if (args[0] == "watch") return RelayWatch.RunAsync(args).GetAwaiter().GetResult();
+                var raw = false;
+                var compact = false;
+                string? fields = null;
+                int? maxChars = null;
+                var command = new List<string> { args[0] };
+                for (var i = 1; i < args.Length; i++)
+                {
+                    switch (args[i])
+                    {
+                        case "--raw": raw = true; break;
+                        case "--compact": compact = true; break;
+                        case "--json": break;
+                        case "--fields" when fields == null && i + 1 < args.Length:
+                            fields = args[++i];
+                            if (fields.StartsWith("--")) throw new ArgumentException("Missing --fields value.");
+                            break;
+                        case "--max-chars" when maxChars == null && i + 1 < args.Length:
+                            maxChars = RelayCommands.Limit(args[++i], 128, int.MaxValue, "--max-chars");
+                            break;
+                        default: command.Add(args[i]); break;
+                    }
+                }
+                if (raw && compact) throw new ArgumentException("Choose --raw or --compact.");
+                RelayOutput.Validate(raw, fields, maxChars);
+                var result = RelayCommands.RunAsync(command.ToArray()).GetAwaiter().GetResult();
+                var envelope = JsonSerializer.SerializeToNode(result, HubControl.Json)!;
+                Console.WriteLine(RelayOutput.Render(envelope, raw, fields, maxChars));
                 return result.Ok ? 0 : 1;
             }
             catch (Exception ex)
@@ -50,25 +88,6 @@ sealed class Program
         if (first)
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
-    }
-
-    private static async System.Threading.Tasks.Task<HubResult> RunAsync(string[] args)
-    {
-        if (args[0] is "tools" or "call")
-            return await RelayCommands.ForwardAsync(args);
-        if (args[0] is "doctor" or "wait")
-            return await RelayCommands.CheckAsync(args);
-        if (args is ["resolve"] or ["resolve", _])
-            args = ["status", Path.GetFullPath(args.Length == 1 ? "." : args[1])];
-        if (args is ["status" or "activity" or "connect" or "disconnect"])
-            args = [args[0], "."];
-        if (args.Length == 2 && args[1] is "." or "..")
-            args[1] = Path.GetFullPath(args[1]);
-        if (args is not ["auto", "on" or "off" or "status"] && args is not ["list" or "stop"] && args is not ["connect" or "disconnect" or "status" or "activity", _])
-        {
-            throw new ArgumentException("Invalid arguments. Run unity-relay --help.");
-        }
-        return await HubControl.SendAsync(new HubRequest(args[0], args.Length == 2 ? args[1] : null));
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
