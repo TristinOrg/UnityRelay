@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace UnityRelay.Core.Mcp;
@@ -6,13 +7,19 @@ namespace UnityRelay.Core.Mcp;
 /// <summary>A Coplay session pinned to a single verified editor. One borrower at a time.</summary>
 public sealed class RelaySession : IAsyncDisposable
 {
+    // Reuse loopback connections, never the session header or target of another borrower.
+    private static readonly SocketsHttpHandler Transport = new()
+    {
+        AllowAutoRedirect = false, UseProxy = false, UseCookies = false,
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1)
+    };
     private readonly HttpClient _http;
     private int _id;
     public string Instance { get; }
 
     private RelaySession(string instance, Uri endpoint)
     {
-        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
+        _http = new HttpClient(Transport, disposeHandler: false)
             { BaseAddress = endpoint, Timeout = TimeSpan.FromMinutes(6) };
         Instance = instance;
         _http.DefaultRequestHeaders.Add("Accept", "application/json, text/event-stream");
@@ -85,24 +92,49 @@ public sealed class RelaySession : IAsyncDisposable
     private async Task<JsonNode> RequestAsync(string method, object parameters, CancellationToken token)
     {
         var id = ++_id;
-        using var response = await _http.PostAsJsonAsync("", new
-            { jsonrpc = "2.0", id, method, @params = parameters }, token);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "")
+        {
+            Content = JsonContent.Create(new { jsonrpc = "2.0", id, method, @params = parameters })
+        };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (method == "initialize")
             _http.DefaultRequestHeaders.Add("mcp-session-id", response.Headers.GetValues("mcp-session-id").Single());
-        var body = await response.Content.ReadAsStringAsync(token);
-        var frames = response.Content.Headers.ContentType?.MediaType == "text/event-stream"
-            ? body.Split('\n').Where(line => line.StartsWith("data:")).Select(line => line[5..])
-            : new[] { body };
-        foreach (var frame in frames)
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        if (string.Equals(response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
         {
-            var message = JsonNode.Parse(frame);
-            if (message?["id"]?.ToString() != id.ToString()) continue;
-            if (message["error"] != null)
-                throw new RelayRpcException(message["error"]?["message"]?.ToString() ?? "MCP request failed.");
-            return message["result"] ?? throw new InvalidDataException("Missing MCP result.");
+            // A server can leave the event stream open after returning the matching result.
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var frame = new StringBuilder();
+            while (true)
+            {
+                var line = await reader.ReadLineAsync(token).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(line))
+                {
+                    if (frame.Length > 0)
+                    {
+                        if (Result(JsonNode.Parse(frame.ToString()), id) is { } result) return result;
+                        frame.Clear();
+                    }
+                    if (line == null) break;
+                }
+                else if (line.StartsWith("data:", StringComparison.Ordinal) && !line.AsSpan(5).IsWhiteSpace())
+                    frame.Append(line.AsSpan(line[5] == ' ' ? 6 : 5)).Append('\n');
+            }
         }
+        else if (Result(await JsonNode.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false), id)
+                 is { } result) return result;
         throw new InvalidOperationException("Missing MCP response.");
+    }
+
+    private static JsonNode? Result(JsonNode? message, int id)
+    {
+        if (message is not JsonObject obj || obj["id"] is not JsonValue value ||
+            !value.TryGetValue<int>(out var responseId) || responseId != id || obj.ContainsKey("method")) return null;
+        if (obj["error"] != null)
+            throw new RelayRpcException(obj["error"]?["message"]?.ToString() ?? "MCP request failed.");
+        return obj["result"] ?? throw new InvalidDataException("Missing MCP result.");
     }
 
     public async ValueTask DisposeAsync()
