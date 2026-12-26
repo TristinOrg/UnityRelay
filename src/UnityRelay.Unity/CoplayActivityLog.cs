@@ -5,11 +5,15 @@ using System.Text.Json;
 namespace UnityRelay.Unity;
 
 /// <summary>One completed Coplay tool call.</summary>
-public sealed record ActivityEntry(string Summary, string Details, bool Failed, bool IsChange);
+public sealed record ActivityEntry(string Summary, string Details, bool Failed, bool IsChange)
+{
+    public long Sequence { get; init; }
+}
 
 /// <summary>Receives in-memory activity for a single editor process.</summary>
 public sealed class CoplayActivityLog : IDisposable
 {
+    public const int Capacity = 60;
     private readonly List<ActivityEntry> _entries = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly NamedPipeServerStream _pipe;
@@ -24,6 +28,15 @@ public sealed class CoplayActivityLog : IDisposable
     public long TotalReceived { get; private set; }
     public event Action? Changed;
     public IReadOnlyList<ActivityEntry> Entries => _entries;
+
+    /// <summary>Apply filters before limiting the newest entries. Sequence numbers are per editor.</summary>
+    public ActivityEntry[] Query(long since, int last, bool changes, bool errors)
+    {
+        if (since < 0 || last is < 1 or > Capacity)
+            throw new ArgumentException("Invalid activity range.");
+        return _entries.Where(entry => entry.Sequence > since &&
+            (!changes || entry.IsChange) && (!errors || entry.Failed)).Take(last).ToArray();
+    }
 
     private async Task ReceiveAsync(CancellationToken token)
     {
@@ -52,9 +65,9 @@ public sealed class CoplayActivityLog : IDisposable
                     if (entry == null)
                         continue;
                     TotalReceived++;
-                    _entries.Insert(0, entry with { Summary = $"#{TotalReceived} {entry.Summary}" });
-                    if (_entries.Count > 60)
-                        _entries.RemoveAt(60);
+                    _entries.Insert(0, entry with { Sequence = TotalReceived, Summary = $"#{TotalReceived} {entry.Summary}" });
+                    if (_entries.Count > Capacity)
+                        _entries.RemoveAt(Capacity);
                     Changed?.Invoke();
                 }
                 catch (IOException) { }
