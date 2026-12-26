@@ -209,6 +209,14 @@ public partial class MainViewModel : ObservableObject
         DisconnectCommand.NotifyCanExecuteChanged();
     }
 
+    partial void PublishChanges();
+
+    private void OnActivityChanged()
+    {
+        FilterActivity();
+        PublishChanges();
+    }
+
     private void RefreshCommands()
     {
         foreach (var editor in _activityLogs.Keys.ToArray())
@@ -229,7 +237,7 @@ public partial class MainViewModel : ObservableObject
                 try
                 {
                     var log = new CoplayActivityLog(editor.ProcessId);
-                    log.Changed += FilterActivity;
+                    log.Changed += OnActivityChanged;
                     _activityLogs.Add(editor, log);
                 }
                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
@@ -241,6 +249,7 @@ public partial class MainViewModel : ObservableObject
         FilterActivity();
         ConnectCommand.NotifyCanExecuteChanged();
         DisconnectCommand.NotifyCanExecuteChanged();
+        PublishChanges();
     }
 
     partial void OnIsScanningChanged(bool value) => ScanEditorsCommand.NotifyCanExecuteChanged();
@@ -379,6 +388,7 @@ public partial class MainViewModel : ObservableObject
                 ?? EditorInstances.FirstOrDefault();
 
             await UpdateConnectionStatesAsync();
+            PruneSessions();
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
         catch (Exception ex)
@@ -453,6 +463,7 @@ public partial class MainViewModel : ObservableObject
         _sessions.ReleaseAll();
         _coplayClient.Dispose();
         _packageCache.Dispose();
+        await CloseSessionsAsync();
         await _mcpProxy.DisposeAsync();
         await _coplayServer.DisposeAsync();
         _cts.Dispose();
